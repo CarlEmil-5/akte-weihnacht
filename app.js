@@ -13,6 +13,9 @@
   }
 
   let S = load();
+  const setLight = (x, y) => { document.documentElement.style.setProperty("--mx", x + "px"); document.documentElement.style.setProperty("--my", y + "px"); };
+  addEventListener("pointermove", (e) => setLight(e.clientX, e.clientY), { passive: true });
+  addEventListener("pointerdown", (e) => setLight(e.clientX, e.clientY), { passive: true });
   function load() {
     try { return Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { return fresh(); }
   }
@@ -139,7 +142,7 @@
   function renderProgress() {
     const i = current();
     $("#progress").innerHTML = C.stages.map((s, k) =>
-      `<div class="tab ${S.solved[s.id] ? "done" : k === i && S.names ? "now" : ""}" title="${esc(s.label)}"></div>`).join("");
+      `<div class="tab ${S.solved[s.id] ? "done" + (S.reveal === s.id ? " just" : "") : k === i && S.names ? "now" : ""}" title="${esc(s.label)}"></div>`).join("");
   }
 
   function renderWall() {
@@ -263,10 +266,10 @@
 
   // ---------- Mini-Spiele (Freigabe vor jedem Abschnitt) ----------
   const GAMES = {
-    zeugin: { icon: "🧤", title: "Beweismittel sichern", sub: "Die Kisten aus dem Keller von 1999 wurden durcheinandergeworfen. Findet die zusammengehörigen Beweisstücke-Paare, um die Kiste zu versiegeln.", init: memoryGame },
+    zeugin: { icon: "🧤", title: "Beweismittel sichern", sub: "Die Kisten aus dem Keller von 1999 wurden durcheinandergeworfen. Findet die zusammengehörigen Beweisstück-Paare, um die Kisten zu versiegeln.", init: memoryGame },
     obduktion: { icon: "🔬", title: "Fingerabdruck-Abgleich", sub: "Bevor die Rechtsmedizin ihre Akte herausgibt: Gleicht drei Abdrücke aus der alten Kartei ab. Nur einer ist jeweils exakt identisch, achtet auf jede Unterbrechung der Linien.", init: fingerGame },
     brief: { icon: "🧩", title: "Das zerrissene Foto", sub: "In Adlers Schreibtisch lag ein zerschnittenes Polaroid. Schiebt die Teile zurecht. Tippt dazu auf ein Teil neben der Lücke.", init: slideGame },
-    anklage: { icon: "📷", title: "Retuschiertes Tatortfoto", sub: "Das Fotolabor hat 1999 zwei Abzüge vom selben Negativ gemacht. Einer wurde nachträglich verändert. Findet die 5 Unterschiede und tippt sie im unteren Bild an.", init: diffGame },
+    anklage: { icon: "📷", title: "Retuschiertes Tatortfoto", sub: "Bei der Leichenschau 1999 wurde der Keller fotografiert. Vom selben Negativ gibt es zwei Abzüge, einer wurde später verändert. Findet die 5 Unterschiede und tippt sie im unteren Bild an.", init: diffGame },
   };
   function gameDone(st) { return !GAMES[st.id] || (S.games && S.games[st.id]); }
   function renderGame(st) {
@@ -434,7 +437,7 @@
       found.add(k); sfx.ok();
       $("#marks").insertAdjacentHTML("beforeend", `<circle cx="${D[k][0]}" cy="${D[k][1]}" r="15" class="dmark"/>`);
       $("#gs").textContent = `Gefunden: ${found.size}/5`;
-      if (found.size === 5) win("Alle 5 Retuschen gefunden. Jemand wollte, dass dieser Abend anders aussieht, als er war.");
+      if (found.size === 5) win("Alle 5 Retuschen gefunden. Und noch etwas fällt auf: Auf dem Original steht auf dem Tisch nur ein Glas. Wer hat das zweite weggeräumt?");
     });
   }
 
@@ -507,7 +510,9 @@
     if (res) {
       S.solved[st.id] = res; S.reveal = st.id; S.solvedBy[st.id] = bySolution ? "tipp" : "selbst";
       if (res.final) S.end = Date.now();
-      save(); siren(); render(); return;
+      save(); siren();
+      if (!res.final) { const ov = document.createElement("div"); ov.className = "access"; ov.innerHTML = "<span>ZUGRIFF GEWÄHRT</span>"; document.body.appendChild(ov); setTimeout(() => ov.remove(), 1400); }
+      render(); return;
     }
     S.wrong++; save(); sfx.wrong();
     const special = st.specials[await sha(st.id + "|" + norm(ans))];
@@ -641,7 +646,7 @@
 
   // Zeitleiste
   const PEOPLE = [
-    ["HELENA", "Helena Adler", "Theater, „bis kurz vor 23 Uhr“", 18, 22.9],
+    ["HELENA", "Helena Adler", "Stadttheater, „Vorstellung bis kurz vor 23 Uhr“", 18, 22.9],
     ["SOPHIE", "Sophie Brandt", "Weinbar, „den ganzen Abend“", 18, 24],
     ["KESSLER", "Richard Kessler", "Düsseldorf, Geschäftsessen + Hotel", 18, 24],
     ["JONAS", "Jonas Adler", "Autofahrt nach Frankfurt", 20, 24],
@@ -765,6 +770,14 @@
       o.querySelector(".zoom-x").onclick = close;
     };
     setTimeout(sfx.stamp, 250);
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const cols = ["#e2a93b", "#f3cf7a", "#c8332b", "#efe6d2", "#4a7bd0"];
+      for (let k = 0; k < 70; k++) {
+        const s = document.createElement("i"); s.className = "spark";
+        s.style.cssText = `left:${Math.random() * 100}vw;background:${pick(cols)};--dx:${(Math.random() - .5) * 160}px;--rot:${Math.random() * 900 - 450}deg;animation-duration:${2.6 + Math.random() * 2.4}s;animation-delay:${Math.random() * 1.2}s`;
+        document.body.appendChild(s); setTimeout(() => s.remove(), 6000);
+      }
+    }
     $("#cert").onclick = showCert;
   }
 
