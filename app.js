@@ -261,7 +261,185 @@
     $("#f").onsubmit = (e) => { e.preventDefault(); fp.focus(); };
   }
 
+  // ---------- Mini-Spiele (Freigabe vor jedem Abschnitt) ----------
+  const GAMES = {
+    zeugin: { icon: "🧤", title: "Beweismittel sichern", sub: "Die Kisten aus dem Keller von 1999 wurden durcheinandergeworfen. Findet die zusammengehörigen Beweisstücke-Paare, um die Kiste zu versiegeln.", init: memoryGame },
+    obduktion: { icon: "🔬", title: "Fingerabdruck-Abgleich", sub: "Bevor die Rechtsmedizin ihre Akte herausgibt: Gleicht drei Abdrücke aus der alten Kartei ab. Nur einer ist jeweils exakt identisch, achtet auf jede Unterbrechung der Linien.", init: fingerGame },
+    brief: { icon: "🧩", title: "Das zerrissene Foto", sub: "In Adlers Schreibtisch lag ein zerschnittenes Polaroid. Schiebt die Teile zurecht. Tippt dazu auf ein Teil neben der Lücke.", init: slideGame },
+    anklage: { icon: "📷", title: "Retuschiertes Tatortfoto", sub: "Das Fotolabor hat 1999 zwei Abzüge vom selben Negativ gemacht. Einer wurde nachträglich verändert. Findet die 5 Unterschiede und tippt sie im unteren Bild an.", init: diffGame },
+  };
+  function gameDone(st) { return !GAMES[st.id] || (S.games && S.games[st.id]); }
+  function renderGame(st) {
+    const g = GAMES[st.id], i = C.stages.indexOf(st);
+    app.innerHTML = `
+      <div class="card game" id="card">
+        <div class="kicker"><span class="chip env">Freigabe für Umschlag ${st.envelope}</span><span class="chip">Schritt ${i + 1} von ${C.stages.length}</span></div>
+        <h1>${g.icon} ${g.title}</h1>
+        <p class="q">${g.sub}</p>
+        <div id="game"></div>
+        <div class="feedback" id="gfb" role="status"></div>
+        <button type="button" class="ghost skip" id="skip">Spiel überspringen</button>
+      </div>`;
+    const win = (msg) => {
+      S.games = S.games || {}; S.games[st.id] = "ok"; save();
+      sfx.ok(); setTimeout(sfx.stamp, 250);
+      const fb = $("#gfb"); fb.className = "feedback good"; fb.innerHTML = `<b>Freigabe erteilt.</b> ${msg}`;
+      $("#skip").remove();
+      $("#game").insertAdjacentHTML("afterend", `<div class="stamp-ok">FREIGEGEBEN</div><button class="btn big" id="gon">Weiter zur Akte →</button>`);
+      $("#gon").onclick = () => render();
+    };
+    g.init($("#game"), win, (t) => { const fb = $("#gfb"); fb.className = "feedback hint"; fb.textContent = t; });
+    const sk = $("#skip"); let armed = false;
+    sk.onclick = () => {
+      if (!armed) { armed = true; sk.classList.add("armed"); sk.textContent = "Sicher? Zählt in der Statistik als Tipp. Nochmal tippen"; return; }
+      S.games = S.games || {}; S.games[st.id] = "skip"; save(); render();
+    };
+  }
+  const shuffle = (a) => { for (let k = a.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [a[k], a[j]] = [a[j], a[k]]; } return a; };
+
+  // 1) Memory
+  function memoryGame(box, win, say) {
+    const items = [["🍷", "Weinflasche"], ["🔑", "Kellerschlüssel"], ["🕯️", "Kerze"], ["📜", "Brief"], ["👣", "Schuhabdruck"], ["🕰️", "Taschenuhr"], ["🧤", "Handschuh"], ["🚗", "Reifenspur"]];
+    const cards = shuffle([...items, ...items].map((it, k) => ({ it, k })));
+    box.innerHTML = `<div class="mem">${cards.map((c, k) => `<button type="button" class="mc" data-k="${k}" aria-label="Verdeckte Karte"><span class="mf">AKTE<br>0214/99</span><span class="mb"><i>${c.it[0]}</i><small>${c.it[1]}</small></span></button>`).join("")}</div><div class="g-stat" id="gs">Züge: 0 · Paare: 0/8</div>`;
+    let open = [], moves = 0, pairs = 0, lock = false;
+    box.querySelectorAll(".mc").forEach((b) => b.onclick = () => {
+      if (lock || b.classList.contains("up")) return;
+      b.classList.add("up"); sfx.key(); open.push(b);
+      if (open.length < 2) return;
+      moves++; const [a, c] = open; open = [];
+      if (cards[a.dataset.k].it[1] === cards[c.dataset.k].it[1]) {
+        pairs++; a.classList.add("got"); c.classList.add("got"); sfx.ok();
+        if (pairs === 8) return win(`Alle 8 Beweisstücke in ${moves} Zügen gesichert.`);
+      } else { lock = true; setTimeout(() => { a.classList.remove("up"); c.classList.remove("up"); lock = false; }, 850); }
+      $("#gs").textContent = `Züge: ${moves} · Paare: ${pairs}/8`;
+    });
+  }
+
+  // 2) Fingerabdruck-Abgleich
+  function fpMake() {
+    const br = []; for (let r = 0; r < 11; r++) { const n = Math.random() < 0.35 ? 0 : Math.random() < 0.6 ? 1 : 2; br.push(Array.from({ length: n }, () => Math.floor(Math.random() * 12) * 30)); }
+    return { br, dot: [Math.floor(Math.random() * 11), Math.floor(Math.random() * 12) * 30] };
+  }
+  function fpVary(p) {
+    const q = JSON.parse(JSON.stringify(p)); const r = 2 + Math.floor(Math.random() * 8);
+    const m = Math.random();
+    if (m < 0.4 && q.br[r].length) q.br[r][0] = (q.br[r][0] + 90 + Math.floor(Math.random() * 6) * 30) % 360;
+    else if (m < 0.75) { if (q.br[r].length < 2) q.br[r].push((q.br[r][0] ?? 0) + 150); else q.br[r].pop(); }
+    else q.dot = [(q.dot[0] + 3) % 11, (q.dot[1] + 120) % 360];
+    return JSON.stringify(q) === JSON.stringify(p) ? fpVary(p) : q;
+  }
+  function fpSvg(p) {
+    const cx = 50, cy = 54, pt = (rx, ry, a) => [cx + rx * Math.cos(a * Math.PI / 180), cy + ry * Math.sin(a * Math.PI / 180)];
+    let d = "";
+    p.br.forEach((b, r) => {
+      const rx = 4 + r * 3.4, ry = rx * 1.3, gaps = [...b].sort((x, y) => x - y);
+      if (!gaps.length) { d += `M${cx + rx} ${cy}A${rx} ${ry} 0 1 1 ${cx - rx} ${cy}A${rx} ${ry} 0 1 1 ${cx + rx} ${cy}`; return; }
+      gaps.forEach((g, k) => {
+        const from = g + 14, to = (gaps[(k + 1) % gaps.length] - 14 + (k + 1 === gaps.length ? 360 : 0));
+        if (to <= from) return;
+        const [x1, y1] = pt(rx, ry, from), [x2, y2] = pt(rx, ry, to);
+        d += `M${x1.toFixed(1)} ${y1.toFixed(1)}A${rx} ${ry} 0 ${to - from > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      });
+    });
+    const [dx, dy] = pt(4 + p.dot[0] * 3.4 + 1.7, (4 + p.dot[0] * 3.4 + 1.7) * 1.3, p.dot[1]);
+    return `<svg viewBox="0 0 100 108" class="fp"><ellipse cx="50" cy="54" rx="40" ry="50" class="fp-bg"/><g><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="1.6" fill="currentColor"/></g></svg>`;
+  }
+  function fingerGame(box, win, say) {
+    let round = 0, miss = 0;
+    const next = () => {
+      const base = fpMake(), opts = shuffle([base, fpVary(base), fpVary(base), fpVary(base)]);
+      box.innerHTML = `<div class="fp-wrap"><div class="fp-target"><small>Spur vom Weinglas</small>${fpSvg(base)}</div>
+        <div class="fp-opts">${opts.map((o, k) => `<button type="button" class="fp-o" data-k="${k}"><small>Kartei ${String.fromCharCode(65 + k)}</small>${fpSvg(o)}</button>`).join("")}</div></div>
+        <div class="g-stat">Abgleich ${round + 1} von 3</div>`;
+      box.querySelectorAll(".fp-o").forEach((b) => b.onclick = () => {
+        if (opts[b.dataset.k] === base) {
+          b.classList.add("hit"); sfx.ok(); round++;
+          if (round === 3) return win(`Drei Treffer${miss ? `, ${miss} Fehlgriff${miss > 1 ? "e" : ""}` : " ohne Fehlgriff"}. Die Rechtsmedizin gibt die Akte frei.`);
+          say("Treffer! Nächster Abdruck …"); setTimeout(next, 900);
+        } else { miss++; b.classList.add("miss"); sfx.wrong(); say("Kein Treffer. Vergleicht die Lücken in den Linien und den kleinen Punkt."); }
+      });
+    };
+    next();
+  }
+
+  // 3) Schiebepuzzle
+  const PHOTO = `<rect width="300" height="300" fill="#2b2118"/><rect x="0" y="0" width="300" height="70" fill="#1b1510"/>
+    <rect x="30" y="18" width="240" height="40" rx="4" fill="#5a1f1f" stroke="#c9a24a" stroke-width="3"/>
+    <text x="150" y="46" text-anchor="middle" font-family="Georgia,serif" font-size="22" font-style="italic" fill="#f1d98b">Weinbar Rebstock</text>
+    <rect x="0" y="70" width="300" height="230" fill="#6b4a33"/>${Array.from({ length: 12 }, (_, k) => `<line x1="0" y1="${82 + k * 19}" x2="300" y2="${82 + k * 19}" stroke="#57392a" stroke-width="2"/>`).join("")}
+    <rect x="22" y="95" width="140" height="120" fill="#f2c46b" stroke="#2a1d14" stroke-width="6"/>
+    <line x1="92" y1="95" x2="92" y2="215" stroke="#2a1d14" stroke-width="4"/><line x1="22" y1="155" x2="162" y2="155" stroke="#2a1d14" stroke-width="4"/>
+    ${[40, 58, 110, 128].map((x) => `<rect x="${x}" y="118" width="9" height="32" rx="3" fill="#4a1420"/><rect x="${x + 2.5}" y="108" width="4" height="12" fill="#4a1420"/>`).join("")}
+    <path d="M45 200 l8 -22 l8 22 z M115 200 l8 -22 l8 22z" fill="#8a2433" opacity=".8"/>
+    <rect x="190" y="105" width="80" height="195" fill="#3a2416" stroke="#1d140d" stroke-width="5"/><circle cx="256" cy="205" r="5" fill="#c9a24a"/>
+    <rect x="200" y="118" width="60" height="50" fill="#f2c46b" opacity=".8"/>
+    <path d="M206 160 q24 -38 48 0" fill="none" stroke="#3a2416" stroke-width="3"/>
+    <text x="230" y="250" text-anchor="middle" font-family="Georgia,serif" font-size="11" fill="#c9a24a">Nr. 17</text>
+    <path d="M0 300 L0 285 Q150 270 300 285 L300 300Z" fill="#1b1510"/>
+    <text x="288" y="292" text-anchor="end" font-family="Courier New,monospace" font-size="13" font-weight="bold" fill="#ff9a3c">'99 2 12</text>
+    <text x="16" y="262" font-family="Brush Script MT,cursive" font-size="20" fill="#fff" opacity=".85">K. ♥ S.</text>`;
+  function slideGame(box, win) {
+    let t = [0, 1, 2, 3, 4, 5, 6, 7, 8], moves = 0;
+    const nb = (e) => [e - 3, e + 3, e % 3 ? e - 1 : -1, e % 3 < 2 ? e + 1 : -1].filter((x) => x >= 0 && x < 9);
+    do { let e = t.indexOf(8), prev = -1; for (let k = 0; k < 240; k++) { const c = nb(e).filter((x) => x !== prev); const n = pick(c); [t[e], t[n]] = [t[n], t[e]]; prev = e; e = n; } } while (t.every((v, k) => v === k));
+    const draw = (done) => {
+      box.innerHTML = `<div class="slide ${done ? "done" : ""}">${t.map((v, k) => v === 8 && !done ? `<div class="sl empty"></div>` :
+        `<button type="button" class="sl" data-k="${k}" aria-label="Fototeil"><svg viewBox="${(v % 3) * 100} ${Math.floor(v / 3) * 100} 100 100">${PHOTO}</svg></button>`).join("")}</div>
+        <div class="g-stat">Züge: ${moves}</div><details class="peek"><summary>Vorlage ansehen</summary><svg viewBox="0 0 300 300" class="peek-img">${PHOTO}</svg></details>`;
+      if (done) return;
+      box.querySelectorAll(".sl[data-k]").forEach((b) => b.onclick = () => {
+        const k = +b.dataset.k, e = t.indexOf(8);
+        if (!nb(e).includes(k)) return;
+        [t[e], t[k]] = [t[k], t[e]]; moves++; sfx.key();
+        if (t.every((v, j) => v === j)) { draw(true); return win(`Foto in ${moves} Zügen zusammengesetzt. Auf der Rückseite: „12.2.99, unser Abend. K. ♥ S.“ Konstantin hatte also eine Geliebte.`); }
+        draw(false);
+      });
+    };
+    draw(false);
+  }
+
+  // 4) Unterschiede finden
+  function cellar(v) {
+    const B = (on, a, b) => on ? a : b;
+    return `<rect width="300" height="200" fill="#2a2420"/>
+      <path d="M0 200 V60 Q75 0 150 60 Q225 0 300 60 V200Z" fill="#3b322b"/>
+      ${Array.from({ length: 6 }, (_, r) => Array.from({ length: 10 }, (_, c) => `<rect x="${c * 30 + (r % 2) * 15 - 15}" y="${70 + r * 14}" width="28" height="12" fill="none" stroke="#2e2620" stroke-width="1"/>`).join("")).join("")}
+      <rect x="18" y="70" width="70" height="100" fill="#4a3424" stroke="#2a1c12" stroke-width="3"/>
+      ${[0, 1, 2, 3].map((r) => [0, 1, 2].map((c) => (v && r === 1 && c === 2) ? "" : `<circle cx="${32 + c * 21}" cy="${86 + r * 22}" r="7" fill="#1c0d12" stroke="#61202e" stroke-width="2"/>`).join("")).join("")}
+      <ellipse cx="240" cy="160" rx="36" ry="30" fill="#6b4526" stroke="#3a2412" stroke-width="3"/><path d="M206 150 H274 M206 172 H274" stroke="#3a2412" stroke-width="4"/>
+      <ellipse cx="240" cy="160" rx="10" ry="9" fill="#3a2412"/>
+      <rect x="110" y="140" width="90" height="8" fill="#5a3b22"/><rect x="118" y="148" width="6" height="45" fill="#5a3b22"/><rect x="186" y="148" width="6" height="45" fill="#5a3b22"/>
+      <rect x="128" y="104" width="12" height="36" rx="4" fill="#1c0d12"/><rect x="131" y="94" width="6" height="12" fill="#1c0d12"/>
+      ${B(v, "", `<rect x="129" y="114" width="10" height="12" fill="#e9dcc0"/>`)}
+      <path d="M152 124 h12 l-2 10 h-8z" fill="#7a1b2a" opacity=".85"/><rect x="157" y="134" width="2" height="6" fill="#ccc"/>
+      <rect x="176" y="122" width="6" height="18" fill="#eee5cf"/><path d="M179 122 q-4 -6 0 -12 q4 6 0 12z" fill="#ffc35a"/>
+      <circle cx="150" cy="40" r="14" fill="#d8cdb6" stroke="#4a3424" stroke-width="3"/><path d="M150 40 V30 M150 40 ${B(v, "L158 46", "L159 40")}" stroke="#222" stroke-width="2"/>
+      <rect x="225" y="62" width="44" height="34" fill="#8a7350" stroke="#4a3424" stroke-width="3"/>
+      ${B(v, `<path d="M229 92 l12 -16 l8 10 l6 -6 l10 12z" fill="#4c6a3a"/>`, `<path d="M229 92 l12 -16 l8 10 l6 -6 l10 12z" fill="#4c6a3a"/><circle cx="258" cy="72" r="4" fill="#f2d16b"/>`)}
+      ${B(v, "", `<path d="M95 190 l6 -14 l6 14z" fill="#6b4526"/>`)}`;
+  }
+  function diffGame(box, win, say) {
+    const D = [[74, 108], [134, 120], [156, 40], [258, 72], [101, 184]], found = new Set();
+    let miss = 0;
+    box.innerHTML = `<div class="diff"><div><small>Abzug A · Original</small><svg viewBox="0 0 300 200">${cellar(false)}</svg></div>
+      <div><small>Abzug B · Hier antippen</small><svg viewBox="0 0 300 200" id="dB">${cellar(true)}<g id="marks"></g></svg></div></div>
+      <div class="g-stat" id="gs">Gefunden: 0/5</div>`;
+    const svg = $("#dB");
+    svg.addEventListener("click", (e) => {
+      const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+      const { x, y } = pt.matrixTransform(svg.getScreenCTM().inverse());
+      const k = D.findIndex(([a, b]) => Math.hypot(a - x, b - y) < 17);
+      if (k === -1 || found.has(k)) { if (k === -1) { miss++; sfx.wrong(); say(miss > 4 ? "Tipp: Achtet auf das Weinregal, das Etikett, die Uhr, das Bild an der Wand und den Boden." : "Da ist alles gleich. Sucht weiter."); } return; }
+      found.add(k); sfx.ok();
+      $("#marks").insertAdjacentHTML("beforeend", `<circle cx="${D[k][0]}" cy="${D[k][1]}" r="15" class="dmark"/>`);
+      $("#gs").textContent = `Gefunden: ${found.size}/5`;
+      if (found.size === 5) win("Alle 5 Retuschen gefunden. Jemand wollte, dass dieser Abend anders aussieht, als er war.");
+    });
+  }
+
   function renderPuzzle(st) {
+    if (!gameDone(st)) return renderGame(st);
     const i = C.stages.indexOf(st);
     let input = "";
     if (st.type === "text") {
@@ -532,7 +710,7 @@
   }
 
   function stats() {
-    const hints = Object.values(S.hints).reduce((a, b) => a + b, 0);
+    const hints = Object.values(S.hints).reduce((a, b) => a + b, 0) + Object.values(S.games || {}).filter((v) => v === "skip").length;
     const self = C.stages.filter((s) => S.solvedBy[s.id] !== "tipp").length;
     const dur = (S.end || Date.now()) - S.start;
     const rank = hints === 0 && S.wrong <= 3 ? "Legende des KK 11 🏅"

@@ -281,3 +281,52 @@ input[type=text]{flex-basis:160px}
 .b-cell b{display:block;font:700 28px var(--mono);color:var(--mute)}
 .b-cell.got{border-style:solid;border-color:var(--green)}.b-cell.got b{color:var(--green)}
 .b-cell span{font-size:11px;color:var(--mute);line-height:1.3;display:block}
+
+/* ---------- Mini-Spiele ---------- */
+.card.game{border-color:#3a4252}
+.g-stat{font:500 13px var(--mono);color:var(--mute);text-align:center;margin:12px 0 2px;letter-spacing:.06em}
+.skip{display:block;margin:14px auto 0;font-size:13px;opacity:.75}
+.stamp-ok{margin:18px auto 6px;width:max-content;font:700 26px var(--type);color:var(--green);border:4px double var(--green);padding:4px 16px;border-radius:6px;transform:rotate(-6deg);animation:stampin .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes stampin{from{transform:rotate(-6deg) scale(2.4);opacity:0}to{transform:rotate(-6deg) scale(1);opacity:1}}
+#gon{margin-top:12px}
+/* Memory */
+.mem{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;perspective:800px;margin-top:6px}
+.mc{position:relative;aspect-ratio:3/4;border:0;padding:0;background:none;cursor:pointer;transform-style:preserve-3d;transition:transform .45s cubic-bezier(.3,1.3,.5,1)}
+.mc.up{transform:rotateY(180deg)}
+.mf,.mb{position:absolute;inset:0;border-radius:10px;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.mf{background:repeating-linear-gradient(45deg,#c9b98f 0 6px,#bfae83 6px 12px);color:#5a4a2c;font:700 11px var(--mono);letter-spacing:.08em;box-shadow:inset 0 0 0 2px #8f7c52, 0 3px 8px #0006}
+.mb{background:var(--paper);color:var(--paper-ink);transform:rotateY(180deg);box-shadow:inset 0 0 0 2px #b9a77d}
+.mb i{font-style:normal;font-size:clamp(24px,8vw,36px);line-height:1}
+.mb small{font:600 10px var(--sans);margin-top:4px;padding:0 3px}
+.mc.got .mb{box-shadow:inset 0 0 0 3px var(--green);animation:pop .4s ease}
+@keyframes pop{50%{transform:rotateY(180deg) scale(1.08)}}
+/* Fingerabdruck */
+.fp-wrap{display:grid;gap:14px}
+.fp-target{background:var(--paper);color:#2c3e66;border-radius:12px;padding:10px;text-align:center;box-shadow:0 4px 14px #0007}
+.fp-target small,.fp-o small{display:block;font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.1em;opacity:.75;margin-bottom:4px}
+.fp-target .fp{width:min(46vw,170px)}
+.fp-opts{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.fp-o{background:#e9e2cf;color:#2c3e66;border:3px solid transparent;border-radius:12px;padding:8px 14px;cursor:pointer;min-height:44px;transition:transform .15s,border-color .2s}
+.fp-o:active{transform:scale(.96)}
+.fp-o.hit{border-color:var(--green);background:#dff0de}
+.fp-o.miss{border-color:var(--red);opacity:.45;pointer-events:none}
+.fp{width:100%;height:auto;display:block;margin:auto}
+.fp-bg{fill:#fff8;stroke:#0002}
+/* Schiebepuzzle */
+.slide{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;background:#111;padding:3px;border-radius:6px;max-width:min(340px,calc(100% - 24px));margin:16px auto 6px;box-shadow:0 0 0 10px #f4efe4, 0 14px 30px #000a;transform:rotate(-1.2deg)}
+.slide.done{gap:0;padding:0}
+.sl{aspect-ratio:1;border:0;padding:0;background:#111;cursor:pointer;display:block;transition:transform .12s}
+.sl:active{transform:scale(.95)}
+.sl svg{width:100%;height:100%;display:block}
+.sl.empty{background:#0b0b0b;box-shadow:inset 0 0 12px #000}
+.peek{margin-top:16px;text-align:center}
+.peek summary{cursor:pointer;color:var(--mute);font-size:13px}
+.peek-img{width:120px;margin-top:8px;border:4px solid #f4efe4;opacity:.9}
+/* Unterschiede */
+.diff{display:grid;gap:10px}
+.diff small{display:block;font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--mute);margin-bottom:4px}
+.diff svg{width:100%;display:block;border:6px solid #f4efe4;border-bottom-width:18px;border-radius:2px;box-shadow:0 8px 20px #0009;filter:sepia(.25)}
+#dB{cursor:crosshair;touch-action:manipulation}
+.dmark{fill:none;stroke:var(--red);stroke-width:3;animation:mk .35s ease both}
+@keyframes mk{from{r:30;opacity:0}to{opacity:1}}
+@media(min-width:700px){.diff{grid-template-columns:1fr 1fr}}
