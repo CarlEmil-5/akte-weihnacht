@@ -289,8 +289,10 @@
         ${input}
         <div class="feedback" id="fb" role="status"></div>
         <div class="hints" id="hints"></div>
-      </div>`;
+      </div>
+      <div id="tools"></div>`;
     renderHints(st);
+    renderTools(st);
 
     const getAnswer = () => {
       if (st.type === "text") return $("#a").value;
@@ -366,6 +368,151 @@
     }
     const sv = $("#solve");
     if (sv) sv.onclick = () => check(st, dec(st.solve), true);
+  }
+
+
+  // ---------- Hilfsmittel je Abschnitt ----------
+  const AL = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  function toolCard(icon, title, sub, body) {
+    return `<details class="tool" open><summary><span class="t-ic">${icon}</span><span><b>${title}</b><small>${sub}</small></span></summary><div class="t-body">${body}</div></details>`;
+  }
+  function notesTool(st) {
+    S.notes = S.notes || {};
+    return toolCard("📝", "Notizblock", "Wird auf diesem Gerät gespeichert",
+      `<textarea class="notes" id="notes" rows="4" placeholder="Eure Notizen zu diesem Abschnitt …">${esc(S.notes[st.id] || "")}</textarea>`);
+  }
+  function renderTools(st) {
+    const box = $("#tools");
+    if (!box) return;
+    let html = "";
+    if (st.id === "obduktion") html += wheelTool();
+    if (st.id === "brief") html += stencilTool();
+    if (st.id === "anklage") html += timelineTool();
+    if (st.id === "kammer") html += bogenTool();
+    if (st.id !== "zugang") html += notesTool(st);
+    box.innerHTML = html ? `<div class="tools-head">🧰 Hilfsmittel der Spurensicherung</div>${html}` : "";
+    const n = $("#notes");
+    if (n) n.oninput = () => { S.notes[st.id] = n.value; save(); };
+    if (st.id === "obduktion") wireWheel();
+    if (st.id === "brief") wireStencil();
+    if (st.id === "anklage") wireTimeline();
+    if (st.id === "kammer") wireBogen();
+  }
+
+  // Chiffrierscheibe
+  function ringSvg(r1, r2, fs, cls) {
+    return AL.split("").map((c, i) => {
+      const a = (i / 26) * 2 * Math.PI - Math.PI / 2, a0 = a - Math.PI / 26, rm = (r1 + r2) / 2;
+      const x = 100 + rm * Math.cos(a), y = 100 + rm * Math.sin(a);
+      return `<line x1="${100 + r2 * Math.cos(a0)}" y1="${100 + r2 * Math.sin(a0)}" x2="${100 + r1 * Math.cos(a0)}" y2="${100 + r1 * Math.sin(a0)}" class="sep"/>` +
+        `<text x="${x}" y="${y}" class="${cls}" font-size="${fs}" transform="rotate(${(a * 180) / Math.PI + 90} ${x} ${y})" text-anchor="middle" dominant-baseline="central">${c}</text>`;
+    }).join("");
+  }
+  function wheelTool() {
+    S.wheel = S.wheel || 0;
+    return toolCard("🎯", "Chiffrierscheibe", "Dreht die innere Scheibe. Außen: Geheimtext, innen: Klartext",
+      `<div class="wheel-wrap"><svg viewBox="0 0 200 200" class="wheel">
+        <circle cx="100" cy="100" r="97" class="outer-bg"/>${ringSvg(97, 76, 11, "o")}
+        <g id="inner" style="transform-origin:100px 100px"><circle cx="100" cy="100" r="74" class="inner-bg"/>${ringSvg(74, 55, 10, "i")}</g>
+        <circle cx="100" cy="100" r="53" class="hub"/>
+        <path d="M100 2 L95 -6 L105 -6 Z" class="mark"/>
+        <text x="100" y="96" class="hubt" text-anchor="middle">Inneres A</text><text x="100" y="110" class="hubt big" text-anchor="middle" id="wk">unter A</text>
+      </svg>
+      <div class="wheel-btns"><button type="button" class="ghost" id="wl">◀</button><button type="button" class="ghost" id="wr">▶</button></div></div>
+      <label class="t-lab">Übersetzer: Geheimtext eintippen, Klartext erscheint mit der aktuellen Einstellung</label>
+      <input type="text" id="wt" class="w-in" placeholder="z. B. SFGHS" autocapitalize="characters" autocorrect="off" spellcheck="false">
+      <div class="w-out" id="wo">…</div>`);
+  }
+  function wireWheel() {
+    const upd = () => {
+      const k = ((S.wheel % 26) + 26) % 26;
+      $("#inner").style.transform = `rotate(${(S.wheel * 360) / 26}deg)`;
+      $("#wk").textContent = "unter " + AL[k];
+      const v = norm($("#wt").value).replace(/[^A-Z]/g, "");
+      const raw = $("#wt").value.toUpperCase();
+      $("#wo").textContent = v ? [...raw].map((c) => { const i = AL.indexOf(c); return i < 0 ? c : AL[(i - k + 26) % 26]; }).join("") : "…";
+    };
+    $("#wl").onclick = () => { S.wheel--; save(); sfx.key(); upd(); };
+    $("#wr").onclick = () => { S.wheel++; save(); sfx.key(); upd(); };
+    $("#wt").oninput = upd;
+    upd();
+  }
+
+  // Lochschablone
+  function stencilTool() {
+    const t = S.solved.obduktion && S.solved.obduktion.letterTool;
+    if (!t) return "";
+    const W = 54 * t.cw + 8, H = t.lines.length * t.lh + 6;
+    const lines = t.lines.map((l, r) => `<text x="4" y="${3 + r * t.lh + t.fs * 0.78 + 1.3}" font-size="${t.fs}" textLength="${l.length ? (l.length * t.cw).toFixed(2) : 0}" lengthAdjust="spacingAndGlyphs" xml:space="preserve">${esc(l)}</text>`).join("");
+    const holes = t.wins.map((w) => `M${(4 + w.col * t.cw - 1).toFixed(2)} ${(3 + w.row * t.lh + 0.4).toFixed(2)}h${(w.len * t.cw + 2).toFixed(2)}v${(t.lh - 1.2).toFixed(2)}h-${(w.len * t.cw + 2).toFixed(2)}z`).join("");
+    return toolCard("🕳️", "Digitale Lochschablone", "Der Brief aus Umschlag 4, mit Schablone zum Auflegen",
+      `<div class="stencil"><svg viewBox="0 0 ${W} ${H}" class="letter-svg">
+        <rect width="${W}" height="${H}" fill="#fffdf8"/>${lines}
+        <g id="grille" class="grille"><path d="M0 0H${W}V${H}H0Z ${holes}" fill-rule="evenodd" class="g-fill"/>${t.wins.map((w) => `<rect x="${(4 + w.col * t.cw - 1).toFixed(2)}" y="${(3 + w.row * t.lh + 0.4).toFixed(2)}" width="${(w.len * t.cw + 2).toFixed(2)}" height="${(t.lh - 1.2).toFixed(2)}" class="g-hole"/>`).join("")}</g>
+      </svg></div>
+      <button type="button" class="btn big" id="gt">Schablone auflegen</button>`);
+  }
+  function wireStencil() {
+    const b = $("#gt"); if (!b) return;
+    b.onclick = () => {
+      const g = $("#grille"), on = g.classList.toggle("on");
+      b.textContent = on ? "Schablone abnehmen" : "Schablone auflegen";
+      sfx.key();
+    };
+  }
+
+  // Zeitleiste
+  const PEOPLE = [
+    ["HELENA", "Helena Adler", "Theater, „bis kurz vor 23 Uhr“", 18, 22.9],
+    ["SOPHIE", "Sophie Brandt", "Weinbar, „den ganzen Abend“", 18, 24],
+    ["KESSLER", "Richard Kessler", "Düsseldorf, Geschäftsessen + Hotel", 18, 24],
+    ["JONAS", "Jonas Adler", "Autofahrt nach Frankfurt", 20, 24],
+    ["WENDT", "Dr. Paul Wendt", "Hausbesuch 21:45–23:30 Uhr", 21.75, 23.5],
+  ];
+  function timelineTool() {
+    S.tl = S.tl || {};
+    const x = (h) => ((h - 18) / 6) * 100;
+    const rows = PEOPLE.map(([id, n, claim, a, b]) => `
+      <div class="tl-row">
+        <div class="tl-name">${n}<small>${claim}</small></div>
+        <div class="tl-track"><div class="tl-bar" data-id="${id}" style="left:${x(a)}%;width:${x(b) - x(a)}%"></div></div>
+        <button type="button" class="tl-st" data-id="${id}"></button>
+      </div>`).join("");
+    return toolCard("🕰️", "Zeitleiste der Tatnacht", "Behauptete Alibis. Tippt rechts: ? → hält → widerlegt",
+      `<div class="tl">
+        <div class="tl-axis"><span></span><div class="tl-track">${[18, 19, 20, 21, 22, 23, 24].map((h) => `<i style="left:${x(h)}%">${h}</i>`).join("")}<div class="tl-crime" style="left:${x(22)}%;width:${x(23) - x(22)}%">Tatzeit</div></div><span></span></div>
+        ${rows}
+      </div>`);
+  }
+  function wireTimeline() {
+    const lab = { "": "?", ok: "hält ✓", no: "widerlegt ✗" };
+    const upd = () => app.querySelectorAll(".tl-st").forEach((b) => {
+      const v = S.tl[b.dataset.id] || ""; b.textContent = lab[v]; b.className = "tl-st " + v;
+      app.querySelector(`.tl-bar[data-id="${b.dataset.id}"]`).className = "tl-bar " + v;
+    });
+    app.querySelectorAll(".tl-st").forEach((b) => b.onclick = () => {
+      const v = S.tl[b.dataset.id] || ""; S.tl[b.dataset.id] = v === "" ? "ok" : v === "ok" ? "no" : ""; save(); sfx.key(); upd();
+    });
+    upd();
+  }
+
+  // Digitaler Ermittlungsbogen
+  function bogenTool() {
+    const d = {};
+    C.stages.forEach((s) => { const p = S.solved[s.id]; if (p && p.digit) d[p.digit.pos] = p.digit.val; });
+    const lies = Object.values(S.tl || {}).filter((v) => v === "no").length;
+    return toolCard("📋", "Ermittlungsbogen", "Was ihr bisher gesichert habt",
+      `<div class="bogen">${[1, 2, 3, 4].map((k) => `<div class="b-cell ${d[k] ? "got" : ""}"><b>${d[k] || "?"}</b><span>Ziffer ${k}<br>${["Obduktion", "Brief", "Alibi-Akte", "Alibi-Akte"][k - 1]}</span></div>`).join("")}</div>
+      <p class="t-lab">Angeklagt: <b>Helena Adler, Dr. Paul Wendt</b>${lies ? ` · In eurer Zeitleiste als widerlegt markiert: <b>${lies}</b>` : ""}</p>
+      <button type="button" class="ghost" id="bfill">Ziffer 1 und 2 ins Schloss übernehmen</button>`);
+  }
+  function wireBogen() {
+    const b = $("#bfill"); if (!b) return;
+    b.onclick = () => {
+      const ins = [...app.querySelectorAll(".lock input")];
+      C.stages.forEach((s) => { const p = S.solved[s.id]; if (p && p.digit && ins[p.digit.pos - 1]) ins[p.digit.pos - 1].value = p.digit.val; });
+      ins[2].focus(); sfx.key();
+    };
   }
 
   function renderReveal(st) {

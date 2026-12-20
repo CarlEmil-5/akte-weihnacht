@@ -227,3 +227,57 @@ input[type=text]{flex-basis:160px}
   .reveal h1{padding-right:90px}
   .solved .big-stamp{font-size:26px}
 }
+
+/* ---------- Hilfsmittel ---------- */
+.tools-head{font:500 13px var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--mute);margin:22px 2px 10px}
+.tool{background:var(--bg2);border:1px solid var(--line);border-radius:14px;margin-bottom:12px;overflow:hidden;animation:in .45s ease both}
+.tool summary{list-style:none;cursor:pointer;display:flex;gap:12px;align-items:center;padding:14px 16px}
+.tool summary::-webkit-details-marker{display:none}
+.tool summary b{display:block;font-size:16px}
+.tool summary small{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
+.t-ic{font-size:24px}
+.t-body{padding:0 16px 16px}
+.t-lab{display:block;color:var(--mute);font-size:13px;margin:12px 0 6px}
+.notes{width:100%;background:#0b0e13;border:1px solid var(--line);border-radius:10px;color:var(--ink);font:15px/1.5 var(--sans);padding:12px;resize:vertical}
+.notes:focus{outline:none;border-color:var(--amber)}
+
+.wheel-wrap{display:flex;flex-direction:column;align-items:center;gap:10px}
+.wheel{width:min(320px,100%);height:auto;overflow:visible}
+.wheel .outer-bg{fill:#efe6d2}.wheel .inner-bg{fill:#fffaf0}.wheel .hub{fill:#151a22}
+.wheel .sep{stroke:#9b8c70;stroke-width:.4}
+.wheel text.o{font:700 11px var(--mono);fill:#2a2318}
+.wheel text.i{font:700 10px var(--mono);fill:#b3261e}
+.wheel #inner{transition:transform .35s cubic-bezier(.3,1.4,.5,1)}
+.wheel .mark{fill:var(--amber)}
+.wheel .hubt{font:500 7px var(--mono);fill:#97a0ad}.wheel .hubt.big{font:700 11px var(--mono);fill:var(--amber)}
+.wheel-btns{display:flex;gap:12px}.wheel-btns .ghost{min-width:64px;font-size:20px}
+.w-in{width:100%}
+.w-out{font:700 18px/1.5 var(--mono);letter-spacing:.12em;color:#7ee08f;background:#0b0e13;border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:8px;word-break:break-all;min-height:48px}
+
+.stencil{border-radius:8px;overflow:hidden;margin-bottom:12px;box-shadow:0 10px 30px -12px #000}
+.letter-svg{width:100%;display:block}
+.letter-svg text{font-family:"Courier Prime","Courier New",monospace;fill:#2a2318}
+.grille{transform:translateX(105%);transition:transform .8s cubic-bezier(.3,1.2,.4,1)}
+.grille.on{transform:none}
+.g-fill{fill:#2b3442}
+.g-hole{fill:none;stroke:var(--amber);stroke-width:.35}
+
+.tl{display:grid;gap:8px}
+.tl-axis,.tl-row{display:grid;grid-template-columns:118px 1fr 86px;gap:8px;align-items:center}
+.tl-axis .tl-track{height:34px}
+.tl-axis i{position:absolute;top:0;font:500 10px var(--mono);color:var(--mute);font-style:normal;transform:translateX(-50%)}
+.tl-crime{position:absolute;top:14px;bottom:0;background:rgba(200,51,43,.25);border:1px dashed var(--red);border-radius:4px;font:700 9px var(--mono);color:#ff8a80;display:grid;place-items:center}
+.tl-track{position:relative;height:22px;background:repeating-linear-gradient(90deg,#1b212b 0 calc(100%/6 - 1px),#2a313d calc(100%/6 - 1px) calc(100%/6))}
+.tl-name{font-size:13px;font-weight:600;line-height:1.2}
+.tl-name small{display:block;font-weight:400;color:var(--mute);font-size:11px}
+.tl-bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:#4a7bd0;transition:background .2s}
+.tl-bar.ok{background:var(--green)}.tl-bar.no{background:var(--red);background-image:repeating-linear-gradient(45deg,transparent 0 5px,rgba(0,0,0,.25) 5px 10px)}
+.tl-st{font:700 12px var(--mono);padding:10px 6px;border-radius:8px;background:#0b0e13;border:1px solid var(--line);color:var(--mute)}
+.tl-st.ok{color:var(--green);border-color:var(--green)}.tl-st.no{color:#ff8a80;border-color:var(--red)}
+@media (max-width:480px){.tl-axis,.tl-row{grid-template-columns:92px 1fr 74px}.tl-name small{display:none}}
+
+.bogen{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.b-cell{background:#0b0e13;border:1px dashed var(--line);border-radius:10px;text-align:center;padding:10px 4px}
+.b-cell b{display:block;font:700 28px var(--mono);color:var(--mute)}
+.b-cell.got{border-style:solid;border-color:var(--green)}.b-cell.got b{color:var(--green)}
+.b-cell span{font-size:11px;color:var(--mute);line-height:1.3;display:block}
