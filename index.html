@@ -22,11 +22,17 @@
     <div class="dept">KK 11 · Ungelöste Fälle</div>
   </div>
   <div class="file-no">Akte<br><b>0214/99</b></div>
+  <button id="snd" class="snd" type="button" aria-label="Ton aus">🔊</button>
 </header>
 
 <nav class="progress" id="progress" aria-label="Fortschritt"></nav>
 
 <main id="app" aria-live="polite"></main>
+
+<section id="wall" class="wall" hidden>
+  <h2>Ermittlungswand</h2>
+  <div id="wall-list" class="pins"></div>
+</section>
 
 <section id="archive" class="archive" hidden>
   <h2>Ermittlungsakte</h2>
