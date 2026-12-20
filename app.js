@@ -218,7 +218,7 @@
     const g = p.gift;
     const hints = Object.values(S.hints).reduce((a, b) => a + b, 0);
     const dur = (S.end || Date.now()) - S.start;
-    const rank = hints === 0 && S.wrong <= 3 ? "Rang: Legende des Dezernats 🏅"
+    const rank = hints === 0 && S.wrong <= 3 ? "Rang: Legende des KK 11 🏅"
       : hints <= 3 ? "Rang: Erste Kriminalhauptkommissare 🕵️"
       : "Rang: Hartnäckige Ermittler, Fall trotzdem gelöst 👏";
     $("#archive").hidden = false;
