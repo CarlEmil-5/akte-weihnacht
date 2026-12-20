@@ -146,7 +146,7 @@
   }
 
   function renderWall() {
-    const pins = C.stages.filter((s) => S.solved[s.id] && S.solved[s.id].pin).map((s) => S.solved[s.id].pin);
+    const pins = C.stages.filter((s) => S.solved[s.id] && S.solved[s.id].pin && !(S.solved[s.id].tape && !S.tapeDone)).map((s) => S.solved[s.id].pin);
     const wall = $("#wall");
     wall.hidden = pins.length === 0;
     $("#wall-list").innerHTML = pins.map((p, k) => `
@@ -262,6 +262,182 @@
     fp.addEventListener("keydown", (e) => { if (e.repeat) return; if (e.key === "Enter" || e.key === " ") startScan(e); });
     fp.addEventListener("keyup", () => stop());
     $("#f").onsubmit = (e) => { e.preventDefault(); fp.focus(); };
+  }
+
+  // ---------- Stimmen (Sprachausgabe des Browsers) + Bandrauschen ----------
+  const TTS = "speechSynthesis" in window;
+  const VP = { m1: [0.85, 0.95], m2: [0.7, 0.9], m3: [1.2, 1.08], f1: [1.2, 0.92], ann: [1.0, 1.02] };
+  let VOICES = null;
+  function voices() {
+    if (!TTS) return {};
+    const all = speechSynthesis.getVoices().filter((v) => /^de/i.test(v.lang));
+    if (!all.length) return {};
+    const fem = /anna|petra|helena|marlene|vicki|katja|hedda|sabine|female|frau|google deutsch|amala|elsa|katharina|seraphina|louisa/i;
+    const mal = /markus|yannick|hans|martin|stefan|conrad|male|viktor|klaus|eddy|reed|rocko|grandpa|florian|killian|ralf|jonas/i;
+    const f = all.filter((v) => fem.test(v.name)), m = all.filter((v) => mal.test(v.name));
+    const any = all[0];
+    VOICES = { f1: f[0] || any, ann: f[1] || f[0] || any, m1: m[0] || any, m2: m[1] || m[0] || any, m3: m[2] || m[0] || any };
+    return VOICES;
+  }
+  if (TTS) { speechSynthesis.onvoiceschanged = () => { VOICES = null; }; speechSynthesis.getVoices(); }
+  function say(text, who) {
+    return new Promise((res) => {
+      if (!TTS || !soundOn()) return setTimeout(res, 600 + text.length * 45);
+      const u = new SpeechSynthesisUtterance(text.replace(/…/g, ", "));
+      const V = VOICES || voices(), pr = VP[who] || VP.ann;
+      if (V[who]) u.voice = V[who];
+      u.lang = "de-DE"; u.pitch = pr[0]; u.rate = pr[1];
+      let done = false; const fin = () => { if (!done) { done = true; clearTimeout(t); res(); } };
+      const t = setTimeout(fin, 2500 + text.length * 110);
+      u.onend = fin; u.onerror = fin;
+      speechSynthesis.speak(u);
+    });
+  }
+  let NOISE = null;
+  function noise(on, vol = 0.025) {
+    try {
+      if (!on) { if (NOISE) { NOISE.g.gain.setTargetAtTime(0, ac().currentTime, 0.1); const n = NOISE; setTimeout(() => n.s.stop(), 400); NOISE = null; } return; }
+      if (NOISE || !soundOn()) return;
+      const a = ac(), buf = a.createBuffer(1, a.sampleRate * 2, a.sampleRate), d = buf.getChannelData(0);
+      for (let k = 0; k < d.length; k++) d[k] = (Math.random() * 2 - 1) * (Math.random() < 0.0008 ? 6 : 1);
+      const s = a.createBufferSource(); s.buffer = buf; s.loop = true;
+      const f = a.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 2400; f.Q.value = 0.6;
+      const g = a.createGain(); g.gain.value = vol;
+      s.connect(f).connect(g).connect(a.destination); s.start(); NOISE = { s, g };
+    } catch { /* kein Audio */ }
+  }
+  const beep = () => tone(1020, 0.35, "sine", 0.06);
+  const steps = () => { for (let k = 0; k < 5; k++) tone(70, 0.12, "triangle", 0.25, k * 0.42); };
+  const clink = () => { tone(2900, 0.5, "sine", 0.05); tone(3600, 0.45, "sine", 0.04, 0.03); tone(2950, 0.5, "sine", 0.04, 0.18); };
+  const stopAll = () => { if (TTS) speechSynthesis.cancel(); noise(false); };
+
+  // Anrufbeantworter (Nachrichten abspielen)
+  function abPlayer(voice, id) {
+    return `<div class="ab" id="${id}">
+      <div class="ab-head"><span class="ab-led"></span><b>T-Fon AB 330</b><span class="ab-count">${voice.length} NEUE</span></div>
+      ${voice.map((m, k) => `<div class="ab-msg" data-k="${k}">
+        <button type="button" class="ab-play" aria-label="Nachricht ${k + 1} abspielen">▶</button>
+        <div class="ab-meta"><b>Nachricht ${k + 1}</b><span>${esc(m.time)}</span><small>${esc(m.from)}</small>
+          <div class="wave">${Array.from({ length: 28 }, () => `<i style="--h:${(20 + Math.random() * 80) | 0}%"></i>`).join("")}</div>
+          <div class="ab-tx" hidden>${m.lines.map((l) => `<p>${esc(l)}</p>`).join("")}</div>
+        </div></div>`).join("")}
+      <div class="ab-foot"><button type="button" class="ghost" data-all>▶ Alle abspielen</button><button type="button" class="ghost" data-tx>📄 Abschrift zeigen</button></div>
+      ${TTS ? "" : `<p class="muted small">Dieses Gerät kann keine Sprache ausgeben. Die Abschrift ist eingeblendet.</p>`}
+    </div>`;
+  }
+  function wireAb(id, voice) {
+    const root = $("#" + id); if (!root) return;
+    let busy = false;
+    const play = async (k) => {
+      const el = root.querySelector(`.ab-msg[data-k="${k}"]`), m = voice[k];
+      el.classList.add("playing"); el.querySelector(".ab-play").textContent = "■"; const tx = el.querySelector(".ab-tx"); tx.hidden = false;
+      const ps = [...tx.querySelectorAll("p")]; ps.forEach((p) => p.classList.add("dim"));
+      beep(); await sleep(450);
+      await say(`Nachricht ${k + 1}. ${m.time.replace(/^.*· /, "").replace(":", " Uhr ").replace(" Uhr Uhr", " Uhr")}`, "ann");
+      noise(true, 0.03); await sleep(500);
+      for (let j = 0; j < m.lines.length; j++) { ps[j].classList.remove("dim"); ps[j].classList.add("now"); await say(m.lines[j], m.who); ps[j].classList.remove("now"); await sleep(250); }
+      noise(false); beep(); el.classList.remove("playing"); el.querySelector(".ab-play").textContent = "▶";
+    };
+    const run = async (list) => { if (busy) { stopAll(); busy = false; root.querySelectorAll(".ab-msg").forEach((m) => { m.classList.remove("playing"); m.querySelector(".ab-play").textContent = "▶"; }); return; } busy = true; ac(); voices(); for (const k of list) { if (!busy) break; await play(k); await sleep(500); } busy = false; };
+    root.querySelectorAll(".ab-play").forEach((b) => b.onclick = () => run([+b.closest(".ab-msg").dataset.k]));
+    root.querySelector("[data-all]").onclick = () => run(voice.map((_, k) => k));
+    root.querySelector("[data-tx]").onclick = () => root.querySelectorAll(".ab-tx").forEach((t) => { t.hidden = false; t.querySelectorAll("p").forEach((p) => p.classList.remove("dim")); });
+    if (!TTS) root.querySelectorAll(".ab-tx").forEach((t) => t.hidden = false);
+  }
+
+  // Tastenfeld für die Abhörsperre
+  function keypadInput() {
+    return `<form id="f" autocomplete="off" class="abdev">
+      <div class="ab-screen"><span class="ab-lbl">ABHÖRSPERRE · GEHEIMZAHL</span><div class="ab-digits" id="abd">${"<i></i>".repeat(4)}</div></div>
+      <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "⌫", 0, "OK"].map((k) => `<button type="button" class="key ${k === "OK" ? "ok" : ""}" data-k="${k}">${k}</button>`).join("")}</div>
+      <input type="hidden" id="a"><button id="go" hidden>Prüfen</button></form>`;
+  }
+  function wireKeypad() {
+    let v = "";
+    const upd = () => { $("#a").value = v; [...$("#abd").children].forEach((i, k) => { i.textContent = v[k] || ""; i.classList.toggle("on", !!v[k]); }); };
+    app.querySelectorAll(".key").forEach((b) => b.onclick = () => {
+      const k = b.dataset.k;
+      if (k === "OK") { if (v.length === 4) $("#go").click(); else { sfx.wrong(); } return; }
+      if (k === "⌫") v = v.slice(0, -1); else if (v.length < 4) v += k;
+      tone(697 + (+k || 3) * 60, 0.09, "sine", 0.05); upd();
+    });
+    addEventListener("keydown", function kd(e) {
+      if (!$(".abdev")) return removeEventListener("keydown", kd);
+      if (e.target.closest && e.target.closest("input,textarea")) return;
+      if (/^\d$/.test(e.key) && v.length < 4) { v += e.key; upd(); }
+      else if (e.key === "Backspace") { v = v.slice(0, -1); upd(); }
+      else if (e.key === "Enter" && v.length === 4) { e.preventDefault(); $("#go").click(); }
+    });
+    app._kpReset = () => { v = ""; upd(); };
+    upd();
+  }
+
+  // Finale: Tresor + Tonband
+  function renderVault(p) {
+    const t = p.tape;
+    app.innerHTML = `
+      <div class="card vault-card">
+        <div class="kicker"><span class="chip env">Asservatenkammer</span><span class="chip">Kiste 0214/99</span></div>
+        <div class="vault" id="vault"><button type="button" class="btn big" id="vopen">🔓 Tresor öffnen</button><div class="door"><div class="dial" id="dial">${Array.from({ length: 10 }, (_, k) => `<span style="--a:${k * 36}deg">${k}</span>`).join("")}<i></i></div><div class="bolt b1"></div><div class="bolt b2"></div></div></div>
+        <div id="inside" hidden>
+          <h1>📼 Ein Band, das nie jemand gehört hat</h1>
+          <p class="q"><b>${esc(t.label)}</b><br>${esc(t.note)}</p>
+          <div class="cassette" id="cas"><div class="reel r1"></div><div class="reel r2"></div><div class="cas-lbl">14.02.99 · K.A.</div><div class="cas-ctr" id="ctr">22:09</div></div>
+          <div class="tape-tx" id="ttx"></div>
+          <button type="button" class="btn big" id="tplay">▶ Band abspielen</button>
+          <button type="button" class="ghost" id="tread">📄 Nur Abschrift lesen</button>
+        </div>
+      </div>`;
+    const dial = $("#dial");
+    $("#vopen").onclick = async () => {
+      $("#vopen").remove(); ac();
+      sfx.key();
+      for (const [d, deg] of [[1, -36], [9, -324 + 720], [0, 0 + 360], [2, -72]]) { dial.style.transform = `rotate(${deg}deg)`; for (let k = 0; k < 4; k++) { sfx.key(); await sleep(110); } await sleep(250); }
+      tone(120, 0.5, "square", 0.08); await sleep(300); $("#vault").classList.add("open"); tone(60, 0.9, "sawtooth", 0.06);
+      await sleep(1100); $("#vault").hidden = true; $("#inside").hidden = false;
+    };
+    const out = () => { $("#tplay").textContent = "Dem Haftrichter vorlegen →"; $("#tplay").onclick = () => { stopAll(); S.tapeDone = true; save(); render(); }; $("#tread").remove(); };
+    const show = (part, cls = "") => { const d = document.createElement("p"); d.className = "tl-" + part.who + " " + cls; d.innerHTML = `<span>${esc(part.t)}</span>${esc(part.text)}`; $("#ttx").appendChild(d); d.scrollIntoView({ behavior: "smooth", block: "nearest" }); return d; };
+    let playing = false;
+    $("#tplay").onclick = async () => {
+      if (playing) return; playing = true; ac(); voices();
+      $("#tplay").textContent = "⏸ Band läuft …"; $("#tplay").disabled = true; $("#tread").hidden = true;
+      $("#cas").classList.add("run"); $("#ttx").innerHTML = ""; noise(true, 0.035);
+      for (const part of t.parts) {
+        $("#ctr").textContent = part.t;
+        if (part.who === "sfx") {
+          const d = show(part, "sfx");
+          if (/Schritte/.test(part.text)) steps();
+          if (/klirren|Glas fällt/.test(part.text)) clink();
+          if (/Rauschen/.test(part.text)) { $("#cas").classList.add("ff"); d.classList.add("ff"); await sleep(3200); $("#cas").classList.remove("ff"); }
+          await sleep(1400);
+        } else { const d = show(part, "now"); await say(part.text, part.who); d.classList.remove("now"); await sleep(350); }
+      }
+      noise(false); $("#cas").classList.remove("run"); $("#tplay").disabled = false; out();
+    };
+    $("#tread").onclick = () => { $("#ttx").innerHTML = ""; t.parts.forEach((part) => show(part, part.who === "sfx" ? "sfx" : "")); out(); };
+  }
+
+  // Draggbare Lochschablone
+  function wireStencilDrag() {
+    const svg = $(".letter-svg"), g = $("#grille"); if (!svg || !g) return;
+    const st = $("#gst");
+    let off = S.stencilOk ? [0, 0] : [26, 19], drag = null, locked = !!S.stencilOk, rot = S.stencilOk ? 0 : 180;
+    const vb = svg.viewBox.baseVal;
+    const pos = () => { g.setAttribute("transform", `translate(${off[0].toFixed(2)} ${off[1].toFixed(2)}) rotate(${rot} ${vb.width / 2} ${vb.height / 2})`); };
+    const near = () => rot === 0;
+    const pt = (e) => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+    const lock = () => { locked = true; off = [0, 0]; pos(); g.classList.add("locked"); S.stencilOk = true; save(); st.className = "t-lab good"; sfx.ok();
+      const t = S.solved.obduktion.letterTool; st.innerHTML = `Eingerastet. In den Fenstern steht:<br><b class="gw">${t.wins.map((w) => esc(t.lines[w.row].substr(w.col, w.len))).join(" · ")}</b>`; };
+    g.addEventListener("pointerdown", (e) => { if (locked) return; e.preventDefault(); g.setPointerCapture(e.pointerId); const p = pt(e); drag = [p.x - off[0], p.y - off[1]]; g.classList.add("drag"); });
+    g.addEventListener("pointermove", (e) => { if (!drag) return; const p = pt(e); off = [p.x - drag[0], p.y - drag[1]]; pos(); const d = Math.hypot(...off); st.textContent = d < 12 ? "Fast … die Eckwinkel genau übereinanderlegen" : "Zieht die Schablone über den Brief"; });
+    const up = () => { if (!drag) return; drag = null; g.classList.remove("drag"); if (Math.hypot(...off) < 3.2) { if (near()) lock(); else { st.textContent = "Die Ecken liegen richtig, aber die Fenster zeigen nur Unsinn. Liegt die Schablone richtig herum? Achtet auf das Herz."; st.className = "t-lab"; } } };
+    g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
+    const nudge = (dx, dy) => { if (locked) return; off = [off[0] + dx, off[1] + dy]; pos(); sfx.key(); if (Math.hypot(...off) < 1.2 && near()) lock(); };
+    const rb = $("#grot"); if (rb) rb.onclick = () => { if (locked) return; rot = (rot + 180) % 360; g.classList.add("spin"); pos(); sfx.key(); setTimeout(() => g.classList.remove("spin"), 500); if (Math.hypot(...off) < 3.2 && near()) lock(); };
+    app.querySelectorAll("[data-nudge]").forEach((b) => b.onclick = () => { const [dx, dy] = b.dataset.nudge.split(",").map(Number); nudge(dx, dy); });
+    if (locked) g.classList.add("locked");
+    pos();
   }
 
   // ---------- Mini-Spiele (Freigabe vor jedem Abschnitt) ----------
@@ -456,6 +632,8 @@
           <div class="n">${esc(p.name)}</div><div class="r">${esc(p.role)}</div>
         </button>`).join("")}</div>
         <button class="btn big" id="go">Anklage erheben</button></form>`;
+    } else if (st.type === "phone") {
+      input = keypadInput();
     } else {
       input = `<form id="f" autocomplete="off"><div class="lock">${[0, 1, 2, 3].map((k) =>
         `<input inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" aria-label="Ziffer ${k + 1}" data-k="${k}">`).join("")}</div>
@@ -474,9 +652,14 @@
       <div id="tools"></div>`;
     renderHints(st);
     renderTools(st);
+    if (st.id === "kammer" && S.deadline) {
+      $("#card").insertAdjacentHTML("afterbegin", `<div class="deadline">⏳ Frist des Haftrichters <b id="dl">23:12:00</b></div>`);
+      const tick = () => { const el = $("#dl"); if (!el) return clearInterval(iv); const s = Math.min(23 * 3600 + 12 * 60 + Math.floor((Date.now() - S.deadline) / 1000), 23 * 3600 + 57 * 60 + 59); el.textContent = [s / 3600, (s % 3600) / 60, s % 60].map((n) => String(Math.floor(n)).padStart(2, "0")).join(":"); };
+      const iv = setInterval(tick, 1000); tick();
+    }
 
     const getAnswer = () => {
-      if (st.type === "text") return $("#a").value;
+      if (st.type === "text" || st.type === "phone") return $("#a").value;
       if (st.type === "suspects") return [...app.querySelectorAll(".sus[aria-pressed=true]")].map((b) => b.dataset.id).sort().join("+");
       return [...app.querySelectorAll(".lock input")].map((x) => x.value).join("");
     };
@@ -484,6 +667,7 @@
       app.querySelectorAll(".sus").forEach((b) => b.onclick = () =>
         b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") === "true" ? "false" : "true"));
     }
+    if (st.type === "phone") wireKeypad();
     if (st.type === "code") {
       const ins = [...app.querySelectorAll(".lock input")];
       ins.forEach((inp, k) => {
@@ -515,6 +699,7 @@
       render(); return;
     }
     S.wrong++; save(); sfx.wrong();
+    if (st.type === "phone" && app._kpReset) { const d = $("#abd"); if (d) { d.classList.add("bad"); setTimeout(() => { d.classList.remove("bad"); app._kpReset(); }, 900); } }
     const special = st.specials[await sha(st.id + "|" + norm(ans))];
     fb.className = "feedback " + (special ? "hint" : "bad");
     fb.textContent = special || pick([
@@ -523,6 +708,7 @@
       "Zugriff verweigert. Ein guter Ermittler gibt nicht auf.",
       "Falsche Spur. Lest die Unterlagen noch einmal ganz genau.",
     ]);
+    fb.scrollIntoView({ behavior: "smooth", block: "nearest" });
     const card = $("#card");
     card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
     app.querySelectorAll("button").forEach((b) => b.disabled = false);
@@ -571,14 +757,15 @@
     if (st.id === "obduktion") html += wheelTool();
     if (st.id === "brief") html += stencilTool();
     if (st.id === "anklage") html += timelineTool();
+    if (st.id === "anklage" && S.solved.mobilbox && S.solved.mobilbox.voice) html += toolCard("📞", "Helenas Anrufbeantworter", "Die drei Nachrichten vom Tatabend, zum erneuten Abhören", abPlayer(S.solved.mobilbox.voice, "abt"));
     if (st.id === "kammer") html += bogenTool();
     if (st.id !== "zugang") html += notesTool(st);
     box.innerHTML = html ? `<div class="tools-head">🧰 Hilfsmittel der Spurensicherung</div>${html}` : "";
     const n = $("#notes");
     if (n) n.oninput = () => { S.notes[st.id] = n.value; save(); };
     if (st.id === "obduktion") wireWheel();
-    if (st.id === "brief") wireStencil();
-    if (st.id === "anklage") wireTimeline();
+    if (st.id === "brief") wireStencilDrag();
+    if (st.id === "anklage") { wireTimeline(); if (S.solved.mobilbox) wireAb("abt", S.solved.mobilbox.voice); }
     if (st.id === "kammer") wireBogen();
   }
 
@@ -622,18 +809,21 @@
   }
 
   // Lochschablone
+  const corners = (W, H, c) => [[1.2, 1.2, 1, 1], [W - 1.2, 1.2, -1, 1], [1.2, H - 1.2, 1, -1], [W - 1.2, H - 1.2, -1, -1]]
+    .map(([x, y, sx, sy]) => `<path d="M${x} ${y + sy * 5}V${y}H${x + sx * 5}" fill="none" stroke="${c}" stroke-width=".7"/>`).join("");
   function stencilTool() {
     const t = S.solved.obduktion && S.solved.obduktion.letterTool;
     if (!t) return "";
     const W = 54 * t.cw + 8, H = t.lines.length * t.lh + 6;
     const lines = t.lines.map((l, r) => `<text x="4" y="${3 + r * t.lh + t.fs * 0.78 + 1.3}" font-size="${t.fs}" textLength="${l.length ? (l.length * t.cw).toFixed(2) : 0}" lengthAdjust="spacingAndGlyphs" xml:space="preserve">${esc(l)}</text>`).join("");
     const holes = t.wins.map((w) => `M${(4 + w.col * t.cw - 1).toFixed(2)} ${(3 + w.row * t.lh + 0.4).toFixed(2)}h${(w.len * t.cw + 2).toFixed(2)}v${(t.lh - 1.2).toFixed(2)}h-${(w.len * t.cw + 2).toFixed(2)}z`).join("");
-    return toolCard("🕳️", "Digitale Lochschablone", "Der Brief aus Umschlag 4, mit Schablone zum Auflegen",
+    return toolCard("🕳️", "Digitale Lochschablone", "Das Blatt aus dem Geheimfach, eingescannt. Mit dem Finger auf den Brief ziehen.",
       `<div class="stencil"><svg viewBox="0 0 ${W} ${H}" class="letter-svg">
-        <rect width="${W}" height="${H}" fill="#fffdf8"/>${lines}
-        <g id="grille" class="grille"><path d="M0 0H${W}V${H}H0Z ${holes}" fill-rule="evenodd" class="g-fill"/>${t.wins.map((w) => `<rect x="${(4 + w.col * t.cw - 1).toFixed(2)}" y="${(3 + w.row * t.lh + 0.4).toFixed(2)}" width="${(w.len * t.cw + 2).toFixed(2)}" height="${(t.lh - 1.2).toFixed(2)}" class="g-hole"/>`).join("")}</g>
+        <rect width="${W}" height="${H}" fill="#fffdf8"/>${lines}${corners(W, H, "#1d1a15")}
+        <g id="grille" class="grille"><path d="M0 0H${W}V${H}H0Z ${holes}" fill-rule="evenodd" class="g-fill"/>${corners(W, H, "#e0453a")}<text x="${W - 11}" y="13" font-size="9" fill="#e0453a" text-anchor="middle">♥</text>${t.wins.map((w) => `<rect x="${(4 + w.col * t.cw - 1).toFixed(2)}" y="${(3 + w.row * t.lh + 0.4).toFixed(2)}" width="${(w.len * t.cw + 2).toFixed(2)}" height="${(t.lh - 1.2).toFixed(2)}" class="g-hole"/>`).join("")}</g>
       </svg></div>
-      <button type="button" class="btn big" id="gt">Schablone auflegen</button>`);
+      <p class="t-lab" id="gst">Zieht die Schablone über den Brief, bis die roten Eckwinkel auf den schwarzen liegen.</p>
+      <div class="nudge"><button type="button" class="ghost" data-nudge="-1,0" aria-label="links">◀</button><button type="button" class="ghost" data-nudge="0,-1" aria-label="hoch">▲</button><button type="button" class="ghost" data-nudge="0,1" aria-label="runter">▼</button><button type="button" class="ghost" data-nudge="1,0" aria-label="rechts">▶</button><button type="button" class="ghost" id="grot" aria-label="Schablone drehen">⟳ Drehen</button></div>`);
   }
   function wireStencil() {
     const b = $("#gt"); if (!b) return;
@@ -649,7 +839,7 @@
     ["HELENA", "Helena Adler", "Stadttheater, „Vorstellung bis kurz vor 23 Uhr“", 18, 22.9],
     ["SOPHIE", "Sophie Brandt", "Weinbar, „den ganzen Abend“", 18, 24],
     ["KESSLER", "Richard Kessler", "Düsseldorf, Geschäftsessen + Hotel", 18, 24],
-    ["JONAS", "Jonas Adler", "Autofahrt nach Frankfurt", 20, 24],
+    ["JONAS", "Jonas Adler", "Autofahrt nach Frankfurt", 19.8, 24],
     ["WENDT", "Dr. Paul Wendt", "Hausbesuch 21:45–23:30 Uhr", 21.75, 23.5],
   ];
   function timelineTool() {
@@ -707,9 +897,11 @@
         ${fill(p.html)}
         <div class="next">${p.next}</div>
       </div>
+      ${p.voice ? abPlayer(p.voice, "abr") : ""}
       ${p.pin ? `<p class="muted center">📌 Neue Erkenntnis an der Ermittlungswand: <b>${esc(p.pin.title)}</b></p>` : ""}
       <div style="margin-top:12px"><button class="btn big" id="cont">Weiter ermitteln →</button></div>`;
-    $("#cont").onclick = () => { S.reveal = null; save(); render(); };
+    $("#cont").onclick = () => { stopAll(); S.reveal = null; if (st.id === "anklage" && !S.deadline) S.deadline = Date.now(); save(); render(); };
+    if (p.voice) wireAb("abr", p.voice);
     setTimeout(sfx.stamp, 350);
     typeIn(app.querySelector(".reveal"));
   }
@@ -728,6 +920,7 @@
   function renderFinal() {
     const fin = C.stages[C.stages.length - 1];
     const p = S.solved[fin.id];
+    if (p.tape && !S.tapeDone) return renderVault(p);
     const g = p.gift;
     const st = stats();
     app.innerHTML = `
