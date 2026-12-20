@@ -205,3 +205,25 @@ button:disabled{opacity:.5;cursor:wait}
 .tack{z-index:3}
 .pin{transition:transform .2s}
 .pin:hover,.pin:active{transform:rotate(0) scale(1.04);z-index:4}
+
+/* ---------- Mobil-Fixes ---------- */
+html,body{overflow-x:clip}
+.snd,.boot-skip{min-height:44px;min-width:44px}
+input[type=text]{flex-basis:160px}
+.reveal{overflow:hidden}
+.reveal h1{padding-right:110px}
+.solved .big-stamp{white-space:nowrap}
+.cert-wrap{align-items:flex-start}
+.cert{margin:auto}
+.zoom-wrap{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:97;display:flex;flex-direction:column}
+.zoom-x{align-self:flex-end;margin:12px;background:#151a22}
+.zoom-scroll{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 12px 20px}
+.zoom-scroll img{width:180vw;max-width:1400px;display:block;border-radius:6px}
+@media (min-width:800px){.zoom-scroll img{width:100%}}
+@media (max-width:480px){
+  .top{gap:10px;padding:14px 12px 8px}
+  .snd{margin-left:4px}
+  .reveal .stamp{font-size:11px}
+  .reveal h1{padding-right:90px}
+  .solved .big-stamp{font-size:26px}
+}

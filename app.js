@@ -256,7 +256,7 @@
     };
     fp.addEventListener("pointerdown", startScan);
     ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => fp.addEventListener(ev, () => { if (!done && fp.classList.contains("scanning")) { stop(); stx.textContent = "Zu kurz. Finger gedrückt halten, bis der Ring voll ist."; } }));
-    fp.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") startScan(e); });
+    fp.addEventListener("keydown", (e) => { if (e.repeat) return; if (e.key === "Enter" || e.key === " ") startScan(e); });
     fp.addEventListener("keyup", () => stop());
     $("#f").onsubmit = (e) => { e.preventDefault(); fp.focus(); };
   }
@@ -277,7 +277,7 @@
         <button class="btn big" id="go">Anklage erheben</button></form>`;
     } else {
       input = `<form id="f" autocomplete="off"><div class="lock">${[0, 1, 2, 3].map((k) =>
-        `<input inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Ziffer ${k + 1}" data-k="${k}">`).join("")}</div>
+        `<input inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" aria-label="Ziffer ${k + 1}" data-k="${k}">`).join("")}</div>
         <button class="btn big" id="go">Asservatenkammer öffnen</button></form>`;
     }
     app.innerHTML = `
@@ -306,6 +306,8 @@
       ins.forEach((inp, k) => {
         inp.oninput = () => { inp.value = inp.value.replace(/\D/g, "").slice(-1); if (inp.value && ins[k + 1]) ins[k + 1].focus(); };
         inp.onkeydown = (e) => { if (e.key === "Backspace" && !inp.value && ins[k - 1]) ins[k - 1].focus(); };
+        inp.onfocus = () => inp.select();
+        inp.onpaste = (e) => { e.preventDefault(); [...e.clipboardData.getData("text").replace(/\D/g, "")].slice(0, 4).forEach((d, j) => { if (ins[j]) ins[j].value = d; }); };
       });
     }
 
@@ -429,7 +431,14 @@
       </div>
       <p class="rank">Rang: ${st.rank}</p>
       <button class="ghost big" id="cert" type="button">📜 Ermittler-Urkunde anzeigen</button>`;
-    $("#tix").onclick = () => $("#tix").classList.toggle("zoom");
+    $("#tix").onclick = () => {
+      const o = document.createElement("div");
+      o.className = "zoom-wrap";
+      o.innerHTML = `<button class="ghost zoom-x" type="button">Schließen ✕</button><div class="zoom-scroll"><img src="${g.ticketImg}" alt="Tickets groß"></div>`;
+      document.body.appendChild(o); document.body.style.overflow = "hidden";
+      const close = () => { o.remove(); document.body.style.overflow = ""; };
+      o.querySelector(".zoom-x").onclick = close;
+    };
     setTimeout(sfx.stamp, 250);
     $("#cert").onclick = showCert;
   }
