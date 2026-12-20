@@ -793,7 +793,7 @@
       <div class="cert-name">${esc(S.names)}</div>
       <p>den seit 27 Jahren ungeklärten Mordfall<br><b>Akte 0214/99 – „Tod im Weinkeller“</b><br>am ${today()} nach ${fmtTime(st.dur)} Ermittlungsarbeit aufgeklärt haben.</p>
       <p class="cert-rank">${st.rank}</p>
-      <div class="cert-sign"><span>Kriminalhauptkommissar</span><span class="sig">${esc(C.khk || "")}</span></div>
+      <div class="cert-sign"><span>Kriminalhauptkommissare</span><span class="sig">${C.khk || ""}</span></div>
       <div class="cert-btns"><button class="btn" id="cp" type="button">Drucken</button><button class="ghost" id="cc" type="button">Schließen</button></div>
     </div>`;
     document.body.appendChild(o);
