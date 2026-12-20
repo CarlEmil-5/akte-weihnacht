@@ -20,7 +20,14 @@
     try { return Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { return fresh(); }
   }
   function fresh() { return { names: null, start: null, end: null, solved: {}, hints: {}, wrong: 0, reveal: null, solvedBy: {} }; }
-  function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+  function save() { localStorage.setItem(KEY, JSON.stringify(S, (k, v) => (k === "audio" ? undefined : v))); }
+  const FULL = {};
+  async function full(id) {  // Audio liegt nur verschlüsselt vor und wird bei Bedarf neu entschlüsselt
+    if (FULL[id]) return FULL[id];
+    const st = C.stages.find((s) => s.id === id);
+    const p = S.ans && S.ans[id] ? await tryUnlock(st, S.ans[id]) : null;
+    return (FULL[id] = p || S.solved[id]);
+  }
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fill = (html) => html.replaceAll("{NAMEN}", S.names ? esc(S.names) : "Sonderermittler");
@@ -264,35 +271,7 @@
     $("#f").onsubmit = (e) => { e.preventDefault(); fp.focus(); };
   }
 
-  // ---------- Stimmen (Sprachausgabe des Browsers) + Bandrauschen ----------
-  const TTS = "speechSynthesis" in window;
-  const VP = { m1: [0.85, 0.95], m2: [0.7, 0.9], m3: [1.2, 1.08], f1: [1.2, 0.92], ann: [1.0, 1.02] };
-  let VOICES = null;
-  function voices() {
-    if (!TTS) return {};
-    const all = speechSynthesis.getVoices().filter((v) => /^de/i.test(v.lang));
-    if (!all.length) return {};
-    const fem = /anna|petra|helena|marlene|vicki|katja|hedda|sabine|female|frau|google deutsch|amala|elsa|katharina|seraphina|louisa/i;
-    const mal = /markus|yannick|hans|martin|stefan|conrad|male|viktor|klaus|eddy|reed|rocko|grandpa|florian|killian|ralf|jonas/i;
-    const f = all.filter((v) => fem.test(v.name)), m = all.filter((v) => mal.test(v.name));
-    const any = all[0];
-    VOICES = { f1: f[0] || any, ann: f[1] || f[0] || any, m1: m[0] || any, m2: m[1] || m[0] || any, m3: m[2] || m[0] || any };
-    return VOICES;
-  }
-  if (TTS) { speechSynthesis.onvoiceschanged = () => { VOICES = null; }; speechSynthesis.getVoices(); }
-  function say(text, who) {
-    return new Promise((res) => {
-      if (!TTS || !soundOn()) return setTimeout(res, 600 + text.length * 45);
-      const u = new SpeechSynthesisUtterance(text.replace(/…/g, ", "));
-      const V = VOICES || voices(), pr = VP[who] || VP.ann;
-      if (V[who]) u.voice = V[who];
-      u.lang = "de-DE"; u.pitch = pr[0]; u.rate = pr[1];
-      let done = false; const fin = () => { if (!done) { done = true; clearTimeout(t); res(); } };
-      const t = setTimeout(fin, 2500 + text.length * 110);
-      u.onend = fin; u.onerror = fin;
-      speechSynthesis.speak(u);
-    });
-  }
+  // ---------- Bandrauschen + Geräusche ----------
   let NOISE = null;
   function noise(on, vol = 0.025) {
     try {
@@ -309,41 +288,49 @@
   const beep = () => tone(1020, 0.35, "sine", 0.06);
   const steps = () => { for (let k = 0; k < 5; k++) tone(70, 0.12, "triangle", 0.25, k * 0.42); };
   const clink = () => { tone(2900, 0.5, "sine", 0.05); tone(3600, 0.45, "sine", 0.04, 0.03); tone(2950, 0.5, "sine", 0.04, 0.18); };
-  const stopAll = () => { if (TTS) speechSynthesis.cancel(); noise(false); };
 
-  // Anrufbeantworter (Nachrichten abspielen)
+  // Anrufbeantworter (echte Aufnahmen)
   function abPlayer(voice, id) {
     return `<div class="ab" id="${id}">
-      <div class="ab-head"><span class="ab-led"></span><b>T-Fon AB 330</b><span class="ab-count">${voice.length} NEUE</span></div>
+      <div class="ab-head"><span class="ab-led"></span><b>T-Fon AB 330</b><span class="ab-count">${voice.length} NACHR.</span></div>
       ${voice.map((m, k) => `<div class="ab-msg" data-k="${k}">
         <button type="button" class="ab-play" aria-label="Nachricht ${k + 1} abspielen">▶</button>
         <div class="ab-meta"><b>Nachricht ${k + 1}</b><span>${esc(m.time)}</span><small>${esc(m.from)}</small>
-          <div class="wave">${Array.from({ length: 28 }, () => `<i style="--h:${(20 + Math.random() * 80) | 0}%"></i>`).join("")}</div>
+          <div class="wave"><div class="wave-bar">${Array.from({ length: 34 }, () => `<i style="--h:${(20 + Math.random() * 80) | 0}%"></i>`).join("")}</div><div class="wave-pos"></div></div>
           <div class="ab-tx" hidden>${m.lines.map((l) => `<p>${esc(l)}</p>`).join("")}</div>
         </div></div>`).join("")}
       <div class="ab-foot"><button type="button" class="ghost" data-all>▶ Alle abspielen</button><button type="button" class="ghost" data-tx>📄 Abschrift zeigen</button></div>
-      ${TTS ? "" : `<p class="muted small">Dieses Gerät kann keine Sprache ausgeben. Die Abschrift ist eingeblendet.</p>`}
+      <p class="muted small ab-tip">🔊 Ton einschalten. Kopfhörer machen es noch echter.</p>
     </div>`;
   }
-  function wireAb(id, voice) {
+  async function wireAb(id, stageId) {
     const root = $("#" + id); if (!root) return;
-    let busy = false;
-    const play = async (k) => {
-      const el = root.querySelector(`.ab-msg[data-k="${k}"]`), m = voice[k];
-      el.classList.add("playing"); el.querySelector(".ab-play").textContent = "■"; const tx = el.querySelector(".ab-tx"); tx.hidden = false;
-      const ps = [...tx.querySelectorAll("p")]; ps.forEach((p) => p.classList.add("dim"));
-      beep(); await sleep(450);
-      await say(`Nachricht ${k + 1}. ${m.time.replace(/^.*· /, "").replace(":", " Uhr ").replace(" Uhr Uhr", " Uhr")}`, "ann");
-      noise(true, 0.03); await sleep(500);
-      for (let j = 0; j < m.lines.length; j++) { ps[j].classList.remove("dim"); ps[j].classList.add("now"); await say(m.lines[j], m.who); ps[j].classList.remove("now"); await sleep(250); }
-      noise(false); beep(); el.classList.remove("playing"); el.querySelector(".ab-play").textContent = "▶";
+    const voice = (await full(stageId)).voice;
+    let cur = null, queue = [];
+    const stop = () => { if (cur) { cur.a.pause(); cur.el.classList.remove("playing"); cur.el.querySelector(".ab-play").textContent = "▶"; cur = null; } queue = []; };
+    const play = (k) => {
+      const m = voice[k], el = root.querySelector(`.ab-msg[data-k="${k}"]`);
+      if (!m.audio) { el.querySelector(".ab-tx").hidden = false; return next(); }
+      const a = new Audio(m.audio); cur = { a, el };
+      el.classList.add("playing"); el.querySelector(".ab-play").textContent = "■";
+      const tx = el.querySelector(".ab-tx"); tx.hidden = false; const ps = [...tx.querySelectorAll("p")];
+      ps.forEach((p) => p.classList.add("dim"));
+      a.ontimeupdate = () => {
+        const t = a.currentTime; el.querySelector(".wave-pos").style.width = (100 * t / (m.dur || a.duration || 1)).toFixed(1) + "%";
+        ps.forEach((p, j) => { const on = t >= m.cues[j] - 0.1; p.classList.toggle("dim", !on); p.classList.toggle("now", on && (j === ps.length - 1 ? t < m.ann : t < m.cues[j + 1] - 0.1)); });
+      };
+      a.onended = () => { el.classList.remove("playing"); el.querySelector(".ab-play").textContent = "▶"; ps.forEach((p) => p.classList.remove("dim", "now")); cur = null; setTimeout(next, 700); };
+      a.play().catch(() => { tx.hidden = false; ps.forEach((p) => p.classList.remove("dim")); });
     };
-    const run = async (list) => { if (busy) { stopAll(); busy = false; root.querySelectorAll(".ab-msg").forEach((m) => { m.classList.remove("playing"); m.querySelector(".ab-play").textContent = "▶"; }); return; } busy = true; ac(); voices(); for (const k of list) { if (!busy) break; await play(k); await sleep(500); } busy = false; };
-    root.querySelectorAll(".ab-play").forEach((b) => b.onclick = () => run([+b.closest(".ab-msg").dataset.k]));
-    root.querySelector("[data-all]").onclick = () => run(voice.map((_, k) => k));
+    const next = () => { if (queue.length) play(queue.shift()); };
+    root.querySelectorAll(".ab-play").forEach((b) => b.onclick = () => { const k = +b.closest(".ab-msg").dataset.k; const same = cur && cur.el === b.closest(".ab-msg"); stop(); if (!same) play(k); });
+    root.querySelector("[data-all]").onclick = () => { stop(); queue = voice.map((_, k) => k); next(); };
     root.querySelector("[data-tx]").onclick = () => root.querySelectorAll(".ab-tx").forEach((t) => { t.hidden = false; t.querySelectorAll("p").forEach((p) => p.classList.remove("dim")); });
-    if (!TTS) root.querySelectorAll(".ab-tx").forEach((t) => t.hidden = false);
+    STOPS.push(stop);
   }
+  const STOPS = [];
+  const stopAll = () => { STOPS.splice(0).forEach((f) => f()); if (TAPE) { TAPE.pause(); TAPE = null; } noise(false); };
+  let TAPE = null;
 
   // Tastenfeld für die Abhörsperre
   function keypadInput() {
@@ -400,20 +387,26 @@
     const show = (part, cls = "") => { const d = document.createElement("p"); d.className = "tl-" + part.who + " " + cls; d.innerHTML = `<span>${esc(part.t)}</span>${esc(part.text)}`; $("#ttx").appendChild(d); d.scrollIntoView({ behavior: "smooth", block: "nearest" }); return d; };
     let playing = false;
     $("#tplay").onclick = async () => {
-      if (playing) return; playing = true; ac(); voices();
+      if (playing) return; playing = true; ac();
+      const fp = (await full(C.stages[C.stages.length - 1].id)).tape || t;
       $("#tplay").textContent = "⏸ Band läuft …"; $("#tplay").disabled = true; $("#tread").hidden = true;
-      $("#cas").classList.add("run"); $("#ttx").innerHTML = ""; noise(true, 0.035);
-      for (const part of t.parts) {
-        $("#ctr").textContent = part.t;
-        if (part.who === "sfx") {
-          const d = show(part, "sfx");
-          if (/Schritte/.test(part.text)) steps();
-          if (/klirren|Glas fällt/.test(part.text)) clink();
-          if (/Rauschen/.test(part.text)) { $("#cas").classList.add("ff"); d.classList.add("ff"); await sleep(3200); $("#cas").classList.remove("ff"); }
-          await sleep(1400);
-        } else { const d = show(part, "now"); await say(part.text, part.who); d.classList.remove("now"); await sleep(350); }
-      }
-      noise(false); $("#cas").classList.remove("run"); $("#tplay").disabled = false; out();
+      $("#cas").classList.add("run"); $("#ttx").innerHTML = "";
+      const shown = [];
+      const finish = () => { $("#cas").classList.remove("run", "ff"); $("#tplay").disabled = false; t.parts.forEach((part, j) => { if (!shown[j]) { shown[j] = show(part, part.who === "sfx" ? "sfx" : ""); } else shown[j].classList.remove("now"); }); out(); };
+      if (!fp.audio) return finish();
+      const au = new Audio(fp.audio); TAPE = au;
+      au.ontimeupdate = () => {
+        const tt = au.currentTime;
+        t.parts.forEach((part, j) => {
+          if (!shown[j] && tt >= fp.cues[j] - 0.05) {
+            shown.forEach((d) => d && d.classList.remove("now"));
+            shown[j] = show(part, part.who === "sfx" ? "sfx" : "now"); $("#ctr").textContent = part.t;
+            if (/Rauschen/.test(part.text)) { $("#cas").classList.add("ff"); shown[j].classList.add("ff"); setTimeout(() => $("#cas") && $("#cas").classList.remove("ff"), 4200); }
+          }
+        });
+      };
+      au.onended = () => { TAPE = null; finish(); };
+      au.play().catch(finish);
     };
     $("#tread").onclick = () => { $("#ttx").innerHTML = ""; t.parts.forEach((part) => show(part, part.who === "sfx" ? "sfx" : "")); out(); };
   }
@@ -692,6 +685,7 @@
     fb.innerHTML = `<span class="checking"><span class="spin"></span>${pick(["Abgleich mit der Beweisdatenbank …", "Prüfe gegen die Akte …", "Spurensicherung wertet aus …"])}</span>`;
     const [res] = await Promise.all([tryUnlock(st, ans), sleep(1200)]);
     if (res) {
+      FULL[st.id] = res; S.ans = S.ans || {}; S.ans[st.id] = ans;
       S.solved[st.id] = res; S.reveal = st.id; S.solvedBy[st.id] = bySolution ? "tipp" : "selbst";
       if (res.final) S.end = Date.now();
       save(); siren();
@@ -765,7 +759,7 @@
     if (n) n.oninput = () => { S.notes[st.id] = n.value; save(); };
     if (st.id === "obduktion") wireWheel();
     if (st.id === "brief") wireStencilDrag();
-    if (st.id === "anklage") { wireTimeline(); if (S.solved.mobilbox) wireAb("abt", S.solved.mobilbox.voice); }
+    if (st.id === "anklage") { wireTimeline(); if (S.solved.mobilbox) wireAb("abt", "mobilbox"); }
     if (st.id === "kammer") wireBogen();
   }
 
@@ -901,7 +895,7 @@
       ${p.pin ? `<p class="muted center">📌 Neue Erkenntnis an der Ermittlungswand: <b>${esc(p.pin.title)}</b></p>` : ""}
       <div style="margin-top:12px"><button class="btn big" id="cont">Weiter ermitteln →</button></div>`;
     $("#cont").onclick = () => { stopAll(); S.reveal = null; if (st.id === "anklage" && !S.deadline) S.deadline = Date.now(); save(); render(); };
-    if (p.voice) wireAb("abr", p.voice);
+    if (p.voice) wireAb("abr", st.id);
     setTimeout(sfx.stamp, 350);
     typeIn(app.querySelector(".reveal"));
   }
