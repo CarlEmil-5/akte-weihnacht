@@ -6,10 +6,15 @@
   const app = $("#app");
   const te = new TextEncoder(), td = new TextDecoder();
 
-  if (new URLSearchParams(location.search).has("reset")) {
+  const THEME_KEY = "akte-theme";
+  let RESETTING = false;
+  const qs = new URLSearchParams(location.search);
+  if (qs.has("reset")) {
     localStorage.removeItem(KEY);
     sessionStorage.clear();
     history.replaceState(null, "", location.pathname);
+  } else if (qs.has("v")) {
+    history.replaceState(null, "", location.pathname);  // Cache-Brecher nach „Fall neu starten“ wieder aus der Adresse nehmen
   }
 
   let S = load();
@@ -20,7 +25,7 @@
     try { return Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { return fresh(); }
   }
   function fresh() { return { names: null, start: null, end: null, solved: {}, hints: {}, wrong: 0, reveal: null, solvedBy: {} }; }
-  function save() { localStorage.setItem(KEY, JSON.stringify(S, (k, v) => (k === "audio" ? undefined : v))); }
+  function save() { if (RESETTING) return; localStorage.setItem(KEY, JSON.stringify(S, (k, v) => (k === "audio" ? undefined : v))); }
   const FULL = {};
   async function full(id) {  // Audio liegt nur verschlüsselt vor und wird bei Bedarf neu entschlüsselt
     if (FULL[id]) return FULL[id];
@@ -60,7 +65,11 @@
     scan: () => tone(420, 0.08, "sine", 0.04),
     ok: () => { tone(660, 0.12, "sine", 0.07); tone(990, 0.18, "sine", 0.07, 0.12); },
   };
-  function syncSoundBtn() { const b = $("#snd"); if (b) { b.textContent = soundOn() ? "🔊" : "🔇"; b.setAttribute("aria-label", soundOn() ? "Ton aus" : "Ton an"); } }
+  function syncSoundBtn() {
+    const b = $("#snd"); if (b) { b.textContent = soundOn() ? "🔊" : "🔇"; b.setAttribute("aria-label", soundOn() ? "Ton aus" : "Ton an"); }
+    const sw = $("#cfg-snd"); if (sw) sw.setAttribute("aria-checked", soundOn() ? "true" : "false");
+  }
+  function setSound(on) { S.sound = on; save(); syncSoundBtn(); if (!on) noise(false); if (on) sfx.ok(); }
 
   async function sha(s) {
     const h = await crypto.subtle.digest("SHA-256", te.encode(s));
@@ -135,10 +144,14 @@
     renderWall();
     renderArchive();
     if (scroll) window.scrollTo({ top: 0, behavior: "smooth" });
+    stopAll();
     if (!S.names) return renderStart();
     if (S.reveal) {
       const st = C.stages.find((s) => s.id === S.reveal);
-      if (S.solved[st.id].final) return renderFinal();
+      const p = st && S.solved[st.id];
+      if (!p) { S.reveal = null; save(); return render(false); }
+      if (p.tape && !S.tapeDone) return renderVault(p, st.id);
+      if (p.final) return renderFinal();
       return renderReveal(st);
     }
     const i = current();
@@ -311,6 +324,7 @@
     const play = (k) => {
       const m = voice[k], el = root.querySelector(`.ab-msg[data-k="${k}"]`);
       if (!m.audio) { el.querySelector(".ab-tx").hidden = false; return next(); }
+      exclusive(stop);
       const a = new Audio(m.audio); cur = { a, el };
       el.classList.add("playing"); el.querySelector(".ab-play").textContent = "■";
       const tx = el.querySelector(".ab-tx"); tx.hidden = false; const ps = [...tx.querySelectorAll("p")];
@@ -329,8 +343,11 @@
     STOPS.push(stop);
   }
   const STOPS = [];
-  const stopAll = () => { STOPS.splice(0).forEach((f) => f()); if (TAPE) { TAPE.pause(); TAPE = null; } noise(false); };
+  let EXCL = null;  // nur eine Aufnahme gleichzeitig (AB oder Tonband)
+  const exclusive = (pauseFn) => { if (EXCL && EXCL !== pauseFn) { try { EXCL(); } catch { /* egal */ } } EXCL = pauseFn; };
+  const stopAll = () => { STOPS.splice(0).forEach((f) => { try { f(); } catch { /* egal */ } }); EXCL = null; if (TAPE) { TAPE.pause(); TAPE = null; } noise(false); };
   let TAPE = null;
+  addEventListener("pagehide", () => stopAll());
 
   // Tastenfeld für die Abhörsperre
   function keypadInput() {
@@ -359,8 +376,8 @@
     upd();
   }
 
-  // Finale: Tresor + Tonband
-  function renderVault(p) {
+  // Asservatenkammer: Tresor + Tonband (danach folgt die Freigabe mit der Wendung)
+  function renderVault(p, sid = "kammer") {
     const t = p.tape;
     app.innerHTML = `
       <div class="card vault-card">
@@ -383,12 +400,12 @@
       tone(120, 0.5, "square", 0.08); await sleep(300); $("#vault").classList.add("open"); tone(60, 0.9, "sawtooth", 0.06);
       await sleep(1100); $("#vault").hidden = true; $("#inside").hidden = false;
     };
-    const out = () => { $("#tplay").textContent = "Dem Haftrichter vorlegen →"; $("#tplay").onclick = () => { stopAll(); S.tapeDone = true; save(); render(); }; $("#tread").remove(); };
+    const out = () => { $("#tplay").textContent = "Weiter →"; $("#tplay").disabled = false; $("#tplay").onclick = () => { stopAll(); S.tapeDone = true; save(); render(); }; $("#tread")?.remove(); };
     const show = (part, cls = "") => { const d = document.createElement("p"); d.className = "tl-" + part.who + " " + cls; d.innerHTML = `<span>${esc(part.t)}</span>${esc(part.text)}`; $("#ttx").appendChild(d); d.scrollIntoView({ behavior: "smooth", block: "nearest" }); return d; };
     let playing = false;
     $("#tplay").onclick = async () => {
       if (playing) return; playing = true; ac();
-      const fp = (await full(C.stages[C.stages.length - 1].id)).tape || t;
+      const fp = ((await full(sid)) || {}).tape || t;
       $("#tplay").textContent = "⏸ Band läuft …"; $("#tplay").disabled = true; $("#tread").hidden = true;
       $("#cas").classList.add("run"); $("#ttx").innerHTML = "";
       const shown = [];
@@ -409,6 +426,82 @@
       au.play().catch(finish);
     };
     $("#tread").onclick = () => { $("#ttx").innerHTML = ""; t.parts.forEach((part) => show(part, part.who === "sfx" ? "sfx" : "")); out(); };
+  }
+
+  // Tonband aus dem Tresor zum erneuten Abhören (Hilfsmittel im letzten Abschnitt)
+  const mmss = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
+  function tapeTool(t) {
+    return toolCard("📼", "Tonband erneut abhören", "Das Band aus dem Tresor. Tippt auf eine Zeile, um dorthin zu spulen",
+      `<div class="tp" id="tp">
+        <div class="tp-deck">
+          <button type="button" class="ab-play" id="tpp" aria-label="Band abspielen">▶</button>
+          <button type="button" class="tp-stop" id="tps" aria-label="Band stoppen und zurückspulen">■</button>
+          <div class="tp-reels" id="tpr" aria-hidden="true"><span class="reel"></span><span class="reel"></span></div>
+          <div class="tp-mid">
+            <div class="tp-top"><span class="tp-ctr" id="tpctr">${esc((t.parts[0] && t.parts[0].t) || "22:09")}</span><span class="tp-time" id="tptime">0:00${t.dur ? " / " + mmss(t.dur) : ""}</span></div>
+            <div class="tp-bar" id="tpbar" role="slider" tabindex="0" aria-label="Bandposition" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="tpfill"></i></div>
+          </div>
+        </div>
+        <div class="tape-tx tp-tx" id="tptx">${t.parts.map((part, j) => `<p class="tl-${esc(part.who)}${part.who === "sfx" ? " sfx" : ""}" data-j="${j}" tabindex="0"><span>${esc(part.t)}</span>${esc(part.text)}</p>`).join("")}</div>
+      </div>`);
+  }
+  function wireTapeTool(t) {
+    const root = $("#tp"); if (!root) return;
+    const btn = $("#tpp"), bar = $("#tpbar"), fillEl = $("#tpfill"), time = $("#tptime"), tx = $("#tptx"), reels = $("#tpr"), ctr = $("#tpctr");
+    const ps = [...tx.querySelectorAll("p")];
+    let au = null, cues = t.cues || [], dur = t.dur || 0, loading = null, last = -2;
+    const playing = () => au && !au.paused;
+    const ui = () => {
+      const tt = au ? au.currentTime : 0, d = dur || (au && au.duration) || 0;
+      fillEl.style.width = d ? Math.min(100, (100 * tt) / d).toFixed(2) + "%" : "0%";
+      bar.setAttribute("aria-valuenow", d ? Math.round((100 * tt) / d) : 0);
+      time.textContent = mmss(tt) + (d ? " / " + mmss(d) : "");
+      let cur = -1; cues.forEach((c, j) => { if (tt >= c - 0.05) cur = j; });
+      if (!au || (!playing() && tt === 0)) cur = -1;
+      ps.forEach((p, j) => { p.classList.toggle("now", j === cur); p.classList.toggle("dim", !!au && cur >= 0 && j > cur); });
+      if (cur !== last) {
+        last = cur;
+        if (cur >= 0) {
+          ctr.textContent = t.parts[cur].t;
+          const p = ps[cur]; tx.scrollTo({ top: p.offsetTop - tx.clientHeight / 2 + p.offsetHeight / 2, behavior: "smooth" });
+        }
+      }
+      btn.textContent = playing() ? "❚❚" : "▶";
+      btn.setAttribute("aria-label", playing() ? "Band anhalten" : "Band abspielen");
+      reels.classList.toggle("run", playing());
+    };
+    const load = () => loading || (loading = (async () => {
+      btn.disabled = true; btn.textContent = "…";
+      const fp = ((await full("kammer")) || {}).tape;
+      btn.disabled = false;
+      if (!fp || !fp.audio) { time.textContent = "Nur Abschrift verfügbar"; ps.forEach((p) => p.classList.remove("dim")); return null; }
+      cues = fp.cues || cues; dur = fp.dur || dur;
+      au = new Audio(fp.audio); au.preload = "auto";
+      au.ontimeupdate = ui; au.onplay = ui; au.onpause = ui;
+      au.onended = () => { au.currentTime = 0; ps.forEach((p) => p.classList.remove("dim", "now")); last = -2; ui(); };
+      return au;
+    })());
+    const pause = () => { if (au) au.pause(); };
+    const start = async (at) => {
+      const a = await load(); if (!a) return;
+      exclusive(pause); ac();
+      if (typeof at === "number") a.currentTime = Math.max(0, at);
+      a.play().catch(() => { time.textContent = "Wiedergabe blockiert. Nochmal tippen"; });
+      ui();
+    };
+    btn.onclick = () => (playing() ? pause() : start());
+    $("#tps").onclick = () => { if (!au) return; au.pause(); au.currentTime = 0; last = -2; ps.forEach((p) => p.classList.remove("dim", "now")); ui(); };
+    const seekTo = (ratio) => load().then((a) => { if (!a) return; const d = dur || a.duration || 0; start(ratio * d); });
+    bar.onclick = (e) => { const r = bar.getBoundingClientRect(); seekTo(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))); };
+    bar.onkeydown = (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault(); load().then((a) => { if (!a) return; a.currentTime = Math.max(0, a.currentTime + (e.key === "ArrowRight" ? 5 : -5)); ui(); });
+    };
+    ps.forEach((p, j) => {
+      const go = () => { if (cues[j] != null) start(cues[j]); else load().then(() => cues[j] != null && start(cues[j])); };
+      p.onclick = go; p.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } };
+    });
+    STOPS.push(() => { if (au) { au.pause(); au.src = ""; } au = null; });
   }
 
   // Draggbare Lochschablone
@@ -613,18 +706,19 @@
   function renderPuzzle(st) {
     if (!gameDone(st)) return renderGame(st);
     const i = C.stages.indexOf(st);
+    const single = st.type === "suspects" && (st.single || st.max === 1 || st.id === "taeter");
     let input = "";
     if (st.type === "text") {
       input = `<form id="f" class="field" autocomplete="off">
         <input type="text" id="a" placeholder="${esc(st.placeholder)}" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Antwort">
         <button class="btn" id="go">Prüfen</button></form>`;
     } else if (st.type === "suspects") {
-      input = `<form id="f"><div class="suspects">${st.suspects.map((p) => `
+      input = `<form id="f"><div class="suspects${single ? " single" : ""}" data-n="${st.suspects.length}" ${single ? 'role="radiogroup" aria-label="Verdächtige"' : ""}>${st.suspects.map((p) => `
         <button type="button" class="sus" data-id="${p.id}" aria-pressed="false">
           <div class="mug"><span>${p.name.replace("Dr. ", "").split(" ").map((w) => w[0]).join("")}</span><i>0214/99</i></div>
           <div class="n">${esc(p.name)}</div><div class="r">${esc(p.role)}</div>
         </button>`).join("")}</div>
-        <button class="btn big" id="go">Anklage erheben</button></form>`;
+        <button class="btn big" id="go">${single ? "Festnahme anordnen" : "Anklage erheben"}</button></form>`;
     } else if (st.type === "phone") {
       input = keypadInput();
     } else {
@@ -645,7 +739,7 @@
       <div id="tools"></div>`;
     renderHints(st);
     renderTools(st);
-    if (st.id === "kammer" && S.deadline) {
+    if ((st.id === "kammer" || st.id === "taeter") && S.deadline) {
       $("#card").insertAdjacentHTML("afterbegin", `<div class="deadline">⏳ Frist des Haftrichters <b id="dl">23:12:00</b></div>`);
       const tick = () => { const el = $("#dl"); if (!el) return clearInterval(iv); const s = Math.min(23 * 3600 + 12 * 60 + Math.floor((Date.now() - S.deadline) / 1000), 23 * 3600 + 57 * 60 + 59); el.textContent = [s / 3600, (s % 3600) / 60, s % 60].map((n) => String(Math.floor(n)).padStart(2, "0")).join(":"); };
       const iv = setInterval(tick, 1000); tick();
@@ -657,8 +751,11 @@
       return [...app.querySelectorAll(".lock input")].map((x) => x.value).join("");
     };
     if (st.type === "suspects") {
-      app.querySelectorAll(".sus").forEach((b) => b.onclick = () =>
-        b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") === "true" ? "false" : "true"));
+      app.querySelectorAll(".sus").forEach((b) => b.onclick = () => {
+        const on = b.getAttribute("aria-pressed") !== "true";
+        if (single) app.querySelectorAll(".sus").forEach((o) => o.setAttribute("aria-pressed", "false"));
+        b.setAttribute("aria-pressed", on ? "true" : "false"); sfx.key();
+      });
     }
     if (st.type === "phone") wireKeypad();
     if (st.type === "code") {
@@ -679,7 +776,7 @@
 
   async function check(st, ans, bySolution) {
     const fb = $("#fb");
-    if (!norm(ans)) { fb.className = "feedback bad"; fb.textContent = st.type === "suspects" ? "Wählt mindestens eine Person aus." : "Bitte erst etwas eingeben."; return; }
+    if (!norm(ans)) { fb.className = "feedback bad"; fb.textContent = st.type === "suspects" ? (st.id === "taeter" || st.single ? "Wählt eine Person aus." : "Wählt mindestens eine Person aus.") : "Bitte erst etwas eingeben."; return; }
     app.querySelectorAll("button").forEach((b) => b.disabled = true);
     fb.className = "feedback";
     fb.innerHTML = `<span class="checking"><span class="spin"></span>${pick(["Abgleich mit der Beweisdatenbank …", "Prüfe gegen die Akte …", "Spurensicherung wertet aus …"])}</span>`;
@@ -750,8 +847,9 @@
     let html = "";
     if (st.id === "obduktion") html += wheelTool();
     if (st.id === "brief") html += stencilTool();
-    if (st.id === "anklage") html += timelineTool();
-    if (st.id === "anklage" && S.solved.mobilbox && S.solved.mobilbox.voice) html += toolCard("📞", "Helenas Anrufbeantworter", "Die drei Nachrichten vom Tatabend, zum erneuten Abhören", abPlayer(S.solved.mobilbox.voice, "abt"));
+    if (st.id === "taeter" && S.solved.kammer && S.solved.kammer.tape) html += tapeTool(S.solved.kammer.tape);
+    if (st.id === "anklage" || st.id === "taeter") html += timelineTool();
+    if ((st.id === "anklage" || st.id === "taeter") && S.solved.mobilbox && S.solved.mobilbox.voice) html += toolCard("📞", "Helenas Anrufbeantworter", `Die ${S.solved.mobilbox.voice.length} Nachrichten vom Tatabend, zum erneuten Abhören`, abPlayer(S.solved.mobilbox.voice, "abt"));
     if (st.id === "kammer") html += bogenTool();
     if (st.id !== "zugang") html += notesTool(st);
     box.innerHTML = html ? `<div class="tools-head">🧰 Hilfsmittel der Spurensicherung</div>${html}` : "";
@@ -759,7 +857,8 @@
     if (n) n.oninput = () => { S.notes[st.id] = n.value; save(); };
     if (st.id === "obduktion") wireWheel();
     if (st.id === "brief") wireStencilDrag();
-    if (st.id === "anklage") { wireTimeline(); if (S.solved.mobilbox) wireAb("abt", "mobilbox"); }
+    if (st.id === "anklage" || st.id === "taeter") { wireTimeline(); if (S.solved.mobilbox && S.solved.mobilbox.voice) wireAb("abt", "mobilbox"); }
+    if (st.id === "taeter" && S.solved.kammer && S.solved.kammer.tape) wireTapeTool(S.solved.kammer.tape);
     if (st.id === "kammer") wireBogen();
   }
 
@@ -833,7 +932,7 @@
     ["HELENA", "Helena Adler", "Stadttheater, „Vorstellung bis kurz vor 23 Uhr“", 18, 22.9],
     ["SOPHIE", "Sophie Brandt", "Weinbar, „den ganzen Abend“", 18, 24],
     ["KESSLER", "Richard Kessler", "Düsseldorf, Geschäftsessen + Hotel", 18, 24],
-    ["JONAS", "Jonas Adler", "Autofahrt nach Frankfurt", 19.8, 24],
+    ["JONAS", "Jonas Adler", "Autofahrt nach Frankfurt", 20.58, 24],
     ["WENDT", "Dr. Paul Wendt", "Hausbesuch 21:45–23:30 Uhr", 21.75, 23.5],
   ];
   function timelineTool() {
@@ -846,9 +945,10 @@
         <button type="button" class="tl-st" data-id="${id}"></button>
       </div>`).join("");
     return toolCard("🕰️", "Zeitleiste der Tatnacht", "Behauptete Alibis. Tippt rechts: ? → hält → widerlegt",
-      `<div class="tl">
-        <div class="tl-axis"><span></span><div class="tl-track">${[18, 19, 20, 21, 22, 23, 24].map((h) => `<i style="left:${x(h)}%">${h}</i>`).join("")}<div class="tl-crime" style="left:${x(22)}%;width:${x(23) - x(22)}%">Tatzeit</div></div><span></span></div>
+      `<div class="tl" style="--c0:${x(22.5)}%;--cw:${x(23.25) - x(22.5)}%">
+        <div class="tl-axis"><span></span><div class="tl-track">${[18, 19, 20, 21, 22, 23, 24].map((h) => `<i style="left:${x(h)}%">${h}</i>`).join("")}<div class="tl-crime" style="left:${x(22.5)}%;width:${x(23.25) - x(22.5)}%"><span>Tatzeit</span></div></div><span></span></div>
         ${rows}
+        <p class="tl-cap">Rot markiert: Tatzeit laut Obduktion, 22:30 bis 23:15 Uhr</p>
       </div>`);
   }
   function wireTimeline() {
@@ -869,7 +969,7 @@
     C.stages.forEach((s) => { const p = S.solved[s.id]; if (p && p.digit) d[p.digit.pos] = p.digit.val; });
     const lies = Object.values(S.tl || {}).filter((v) => v === "no").length;
     return toolCard("📋", "Ermittlungsbogen", "Was ihr bisher gesichert habt",
-      `<div class="bogen">${[1, 2, 3, 4].map((k) => `<div class="b-cell ${d[k] ? "got" : ""}"><b>${d[k] || "?"}</b><span>Ziffer ${k}<br>${["Obduktion", "Brief", "Alibi-Akte", "Alibi-Akte"][k - 1]}</span></div>`).join("")}</div>
+      `<div class="bogen">${[1, 2, 3, 4].map((k) => `<div class="b-cell ${d[k] ? "got" : ""}"><b>${d[k] || "?"}</b><span>Ziffer ${k}<br>${["Obduktion", "Brief", "Aussagen", "Gläser"][k - 1]}</span></div>`).join("")}</div>
       <p class="t-lab">Angeklagt: <b>Helena Adler, Dr. Paul Wendt</b>${lies ? ` · In eurer Zeitleiste als widerlegt markiert: <b>${lies}</b>` : ""}</p>
       <button type="button" class="ghost" id="bfill">Ziffer 1 und 2 ins Schloss übernehmen</button>`);
   }
@@ -914,7 +1014,6 @@
   function renderFinal() {
     const fin = C.stages[C.stages.length - 1];
     const p = S.solved[fin.id];
-    if (p.tape && !S.tapeDone) return renderVault(p);
     const g = p.gift;
     const st = stats();
     app.innerHTML = `
@@ -993,7 +1092,81 @@
     $("#clock").textContent = S.start ? (S.end ? "Ermittlungsdauer " : "Ermittlung läuft seit ") + fmtTime((S.end || Date.now()) - S.start) : "";
   }, 1000);
 
+  // ---------- Einstellungen: Design, Ton, Neustart ----------
+  const mqLight = matchMedia("(prefers-color-scheme: light)");
+  const themePref = () => { try { return localStorage.getItem(THEME_KEY) || "dark"; } catch { return "dark"; } };
+  function applyTheme(pref = themePref(), animate = false) {
+    const d = document.documentElement, t = pref === "auto" ? (mqLight.matches ? "light" : "dark") : pref === "light" ? "light" : "dark";
+    if (animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) { d.classList.add("theme-anim"); clearTimeout(applyTheme.t); applyTheme.t = setTimeout(() => d.classList.remove("theme-anim"), 450); }
+    d.setAttribute("data-theme", t); d.setAttribute("data-theme-pref", pref);
+    const m = $('meta[name="theme-color"]'); if (m) m.setAttribute("content", t === "light" ? "#efe7d6" : "#0e1116");
+    document.querySelectorAll("[data-theme-opt]").forEach((b) => { const on = b.dataset.themeOpt === pref; b.setAttribute("aria-checked", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; });
+    requestAnimationFrame(drawString);
+  }
+  mqLight.addEventListener?.("change", () => { if (themePref() === "auto") applyTheme("auto", true); });
+
+  function wireSettings() {
+    const btn = $("#cfg"), panel = $("#cfg-panel"), sheet = panel && panel.querySelector(".cfg-sheet");
+    if (!btn || !panel) return;
+    const confirmBox = $("#cfg-confirm"), resetBtn = $("#cfg-reset");
+    const disarm = () => { confirmBox.hidden = true; resetBtn.hidden = false; };
+    const focusables = () => [...sheet.querySelectorAll("button:not([hidden]):not([disabled])")].filter((b) => b.offsetParent !== null && b.tabIndex !== -1);
+    let hideT = null;
+    const isOpen = () => !panel.hidden && panel.classList.contains("in");
+    const open = () => {
+      if (isOpen()) return;
+      clearTimeout(hideT); disarm(); applyTheme(); syncSoundBtn();
+      panel.hidden = false; btn.setAttribute("aria-expanded", "true");
+      requestAnimationFrame(() => { panel.classList.add("in"); (sheet.querySelector('[data-theme-opt][aria-checked="true"]') || $("#cfg-x")).focus({ preventScroll: true }); });
+      sfx.key();
+    };
+    const close = (refocus = true) => {
+      if (!isOpen()) return;
+      panel.classList.remove("in"); btn.setAttribute("aria-expanded", "false");
+      hideT = setTimeout(() => { panel.hidden = true; disarm(); }, 220);
+      if (refocus) btn.focus({ preventScroll: true });
+    };
+    btn.onclick = () => (isOpen() ? close() : open());
+    $("#cfg-x").onclick = () => close();
+    panel.addEventListener("click", (e) => { if (e.target === panel) close(false); });
+    document.addEventListener("keydown", (e) => {
+      if (!isOpen()) return;
+      if (e.key === "Escape") { e.preventDefault(); return close(); }
+      if (e.key === "Tab") {
+        const f = focusables(); if (!f.length) return;
+        const i = f.indexOf(document.activeElement);
+        if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+      }
+    });
+    // Design
+    const opts = [...panel.querySelectorAll("[data-theme-opt]")];
+    opts.forEach((b, k) => {
+      b.onclick = () => { try { localStorage.setItem(THEME_KEY, b.dataset.themeOpt); } catch { /* privat */ } applyTheme(b.dataset.themeOpt, true); sfx.key(); };
+      b.onkeydown = (e) => {
+        const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+        if (!d) return; e.preventDefault(); const n = opts[(k + d + opts.length) % opts.length]; n.focus(); n.click();
+      };
+    });
+    // Ton
+    $("#cfg-snd").onclick = () => setSound(!soundOn());
+    // Neustart, zweistufig
+    resetBtn.onclick = () => { resetBtn.hidden = true; confirmBox.hidden = false; $("#cfg-cancel").focus(); sfx.wrong(); };
+    $("#cfg-cancel").onclick = () => { disarm(); resetBtn.focus(); };
+    $("#cfg-yes").onclick = async () => {
+      const y = $("#cfg-yes"); y.disabled = true; $("#cfg-cancel").disabled = true; y.textContent = "Akte wird geschlossen …";
+      RESETTING = true; stopAll();
+      try { localStorage.removeItem(KEY); sessionStorage.clear(); } catch { /* egal */ }
+      // Neueste Dateien am Browser-Cache vorbei holen, dann frisch laden
+      const files = [location.pathname, "index.html", "style.css", "app.js", "data.js"];
+      await Promise.race([Promise.all(files.map((u) => fetch(u, { cache: "reload" }).catch(() => null))), sleep(4000)]);
+      location.replace(location.pathname + "?v=" + Date.now());
+    };
+  }
+
+  applyTheme();
+  wireSettings();
   syncSoundBtn();
-  $("#snd").onclick = () => { S.sound = !soundOn(); save(); syncSoundBtn(); if (soundOn()) sfx.ok(); };
+  $("#snd").onclick = () => setSound(!soundOn());
   boot().then(() => render(false));
 })();
