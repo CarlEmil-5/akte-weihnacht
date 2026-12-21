@@ -255,7 +255,7 @@
         </form>
         <ul class="rules">
           <li>📨 Öffnet jeden Umschlag erst, wenn das Portal es euch sagt.</li>
-          <li>✂️ Legt Schere und Stift bereit.</li>
+          <li>✏️ Legt einen Stift bereit.</li>
           <li>🔍 Kommt ihr nicht weiter, gibt es zu jedem Rätsel mehrere Tipps, Schritt für Schritt.</li>
           <li>💾 Euer Fortschritt wird auf diesem Gerät gespeichert.</li>
         </ul>
@@ -721,6 +721,10 @@
         <button class="btn big" id="go">${single ? "Festnahme anordnen" : "Anklage erheben"}</button></form>`;
     } else if (st.type === "phone") {
       input = keypadInput();
+    } else if (st.type === "interrogation") {
+      input = vernUI(st);
+    } else if (st.type === "arrest") {
+      input = arrestUI(st);
     } else {
       input = `<form id="f" autocomplete="off"><div class="lock">${[0, 1, 2, 3].map((k) =>
         `<input inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" aria-label="Ziffer ${k + 1}" data-k="${k}">`).join("")}</div>
@@ -758,6 +762,8 @@
       });
     }
     if (st.type === "phone") wireKeypad();
+    if (st.type === "interrogation") return wireVern(st);
+    if (st.type === "arrest") return wireArrest(st);
     if (st.type === "code") {
       const ins = [...app.querySelectorAll(".lock input")];
       ins.forEach((inp, k) => {
@@ -791,7 +797,7 @@
     }
     S.wrong++; save(); sfx.wrong();
     if (st.type === "phone" && app._kpReset) { const d = $("#abd"); if (d) { d.classList.add("bad"); setTimeout(() => { d.classList.remove("bad"); app._kpReset(); }, 900); } }
-    const special = st.specials[await sha(st.id + "|" + norm(ans))];
+    const special = st.type === "arrest" ? await arrestFb(st, ans) : st.specials[await sha(st.id + "|" + norm(ans))];
     fb.className = "feedback " + (special ? "hint" : "bad");
     fb.textContent = special || pick([
       "Kein Treffer in der Datenbank. Prüft eure Ermittlungen noch einmal.",
@@ -831,6 +837,259 @@
   }
 
 
+  // ---------- Vernehmung (Aussagen + Vorhalt) ----------
+  const initials = (n) => n.replace("Dr. ", "").split(" ").map((w) => w[0]).join("");
+  const firstName = (n) => n.replace("Dr. ", "").split(" ")[0];
+  const evTag = (id) => (/^B\d+$/.test(id) ? id.slice(1) : id === "O" ? "Obd" : id);
+  const evLabel = (V, id) => { const e = V.evidence.find((x) => x.id === id); return e ? e.label : id; };
+  const evChips = (V, cls = "") => V.evidence.map((e) => `<button type="button" class="vr-chip ${cls}" data-e="${esc(e.id)}"><b>${esc(evTag(e.id))}</b>${esc(e.label)}</button>`).join("");
+  const vernBroken = (pid) => Object.keys(S.vern || {}).some((k) => k.startsWith(pid + "|"));
+
+  function vernUI(st) {
+    const V = st.vern;
+    S.vern = S.vern || {}; S.vernTried = S.vernTried || {};
+    if (!S.vernT0) { S.vernT0 = Date.now(); save(); }
+    return `<div class="vr" id="vr">
+      <div class="vr-head"><span class="vr-rec" aria-hidden="true"><i></i>REC</span><b>Vernehmungsraum 2</b><span class="vr-ctr" id="vrc">00:00:00</span></div>
+      <div class="vr-people" role="tablist" aria-label="Vorgeladene Personen">${V.persons.map((p) => `
+        <button type="button" role="tab" class="vr-p" data-p="${p.id}" aria-selected="false">
+          <span class="vr-mug">${esc(initials(p.name))}</span><span class="vr-n">${esc(firstName(p.name))}</span><small>${p.age} J.</small><em class="vr-lie">Lüge</em>
+        </button>`).join("")}</div>
+      <div class="vr-file" id="vrf" role="tabpanel"></div>
+      <div class="vr-sum" id="vrs" role="status"></div>
+    </div>`;
+  }
+
+  async function vernTry(st, p, i, e) {
+    const pair = `${p.id}|${i}|${e}`;
+    const hit = st.vern.hits[await sha("vern|" + pair)];
+    if (hit) {
+      const kb = await crypto.subtle.digest("SHA-256", te.encode("vernk|" + pair));
+      const k = await crypto.subtle.importKey("raw", kb, "AES-GCM", false, ["decrypt"]);
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(hit.iv) }, k, ub64(hit.ct));
+      return { hit: true, text: td.decode(pt) };
+    }
+    const r = st.vern.reacts[await sha("vernr|" + pair)];
+    if (r) return { hit: false, text: dec(r) };
+    const c = p.claims[i];
+    return { hit: false, text: dec(c.else || pick(p.deflect)) };
+  }
+
+  function wireVern(st) {
+    const V = st.vern;
+    let cur = S.vernP && V.persons.some((p) => p.id === S.vernP) ? S.vernP : V.persons[0].id;
+    let open = -1, busy = false, ready = null;
+    const ctr = $("#vrc");
+    const tickRec = () => { if (!$("#vrc")) return clearInterval(iv); const t = Math.floor((Date.now() - S.vernT0) / 1000); ctr.textContent = [t / 3600, (t % 3600) / 60, t % 60].map((n) => String(Math.floor(n)).padStart(2, "0")).join(":"); };
+    const iv = setInterval(tickRec, 1000); tickRec();
+
+    const tabs = () => app.querySelectorAll(".vr-p").forEach((b) => {
+      b.setAttribute("aria-selected", b.dataset.p === cur ? "true" : "false");
+      b.classList.toggle("broken", vernBroken(b.dataset.p));
+      b.tabIndex = b.dataset.p === cur ? 0 : -1;
+    });
+    const summary = () => {
+      const broken = V.persons.filter((p) => vernBroken(p.id));
+      const sophieTries = Object.entries(S.vernTried).filter(([k]) => k.startsWith("SOPHIE|")).reduce((a, [, v]) => a + v.length, 0);
+      let h = broken.length
+        ? `<span>Der Lüge überführt:</span> ${broken.map((p) => `<b>${esc(firstName(p.name))}</b>`).join(" · ")}`
+        : `<span>Noch niemand der Lüge überführt.</span>`;
+      if (ready) h += `<div class="vr-done"><div class="stamp-ok">PROTOKOLL KOMPLETT</div><button type="button" class="btn big" id="vgo">📁 Protokoll an die Staatsanwaltschaft →</button></div>`;
+      $("#vrs").innerHTML = h;
+      const g = $("#vgo"); if (g) g.onclick = () => check(st, ready, false);
+      return sophieTries;
+    };
+    const probe = async () => {  // Ergeben die überführten Personen die Lösung? (nur über den Schlüssel prüfbar)
+      const ids = V.persons.filter((p) => vernBroken(p.id)).map((p) => p.id).sort().join("+");
+      if (!ids || ids.split("+").length < 2) return;
+      if (await tryUnlock(st, ids)) { ready = ids; summary(); sfx.ok(); setTimeout(sfx.stamp, 200); $("#vrs").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    };
+
+    const paper = () => {
+      const p = V.persons.find((x) => x.id === cur);
+      const tries = summary();
+      $("#vrf").innerHTML = `<div class="vr-paper" data-p="${p.id}">
+        <div class="vr-ph"><div><b>${esc(p.name)}</b><small>heute ${p.age} · ${esc(p.role)}</small></div><span class="vr-tag">Aussage<br>1999</span></div>
+        <ol class="vr-claims">${p.claims.map((c, i) => {
+          const b = S.vern[`${p.id}|${i}`];
+          return `<li class="vr-c${b ? " broken" : ""}" data-i="${i}">
+            <button type="button" class="vr-say" aria-expanded="false"${b ? ' aria-disabled="true"' : ""}><span class="vr-q">„${esc(c.text)}“</span>${b ? "" : `<span class="vr-act">Vorhalten ›</span>`}</button>
+            ${b ? `<div class="vr-conf"><span class="vr-wst">Widerspruch!</span><small>Vorgehalten: ${esc(evLabel(V, b.e))}</small><p>${esc(b.t)}</p></div>` : ""}
+          </li>`;
+        }).join("")}</ol>
+        ${p.id === "SOPHIE" && tries >= 3 ? `<p class="vr-note">Sophie Brandt hält jedem Vorhalt stand. Vorerst.</p>` : ""}
+      </div>`;
+      open = -1;
+      app.querySelectorAll(".vr-say").forEach((b) => b.onclick = () => {
+        const li = b.closest(".vr-c"), i = +li.dataset.i;
+        if (li.classList.contains("broken") || busy) return;
+        sfx.key();
+        if (open === i) return closeTray();
+        openTray(li, i);
+      });
+    };
+    const closeTray = () => {
+      app.querySelectorAll(".vr-tray,.vr-bub").forEach((t) => t.remove());
+      app.querySelectorAll(".vr-say").forEach((b) => b.setAttribute("aria-expanded", "false"));
+      app.querySelectorAll(".vr-c").forEach((l) => l.classList.remove("open"));
+      open = -1;
+    };
+    const openTray = (li, i) => {
+      closeTray(); open = i;
+      const p = V.persons.find((x) => x.id === cur), key = `${p.id}|${i}`, tried = S.vernTried[key] || [];
+      li.classList.add("open"); li.querySelector(".vr-say").setAttribute("aria-expanded", "true");
+      li.insertAdjacentHTML("beforeend", `<div class="vr-tray"><div class="vr-tl">Was haltet ihr ${esc(firstName(p.name))} vor?</div><div class="vr-chips">${evChips(V)}</div></div>`);
+      li.querySelectorAll(".vr-chip").forEach((c) => {
+        if (tried.includes(c.dataset.e)) c.classList.add("tried");
+        c.onclick = () => confront(li, p, i, c);
+      });
+      li.querySelector(".vr-tray").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    const bubble = (li, p, html, cls = "") => {
+      li.querySelector(".vr-bub")?.remove();
+      li.querySelector(".vr-tray").insertAdjacentHTML("beforebegin", `<div class="vr-bub ${cls}"><span class="vr-bm">${esc(initials(p.name))}</span><p>${html}</p></div>`);
+      const bb = li.querySelector(".vr-bub"); if (bb.getBoundingClientRect().top < 60) bb.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    const confront = async (li, p, i, chip) => {
+      if (busy) return; busy = true;
+      const e = chip.dataset.e, key = `${p.id}|${i}`;
+      chip.classList.add("pressed"); sfx.key();
+      li.querySelectorAll(".vr-chip").forEach((c) => c.disabled = true);
+      bubble(li, p, `<span class="vr-dots"><i></i><i></i><i></i></span>`, "wait");
+      const [res] = await Promise.all([vernTry(st, p, i, e), sleep(700)]);
+      busy = false;
+      if (!res.hit) {
+        S.vernTried[key] = [...new Set([...(S.vernTried[key] || []), e])]; save();
+        chip.classList.remove("pressed"); chip.classList.add("tried");
+        li.querySelectorAll(".vr-chip").forEach((c) => c.disabled = false);
+        bubble(li, p, esc(res.text));
+        tone(220, 0.12, "triangle", 0.05);
+        li.classList.remove("nope"); void li.offsetWidth; li.classList.add("nope");
+        if (p.id === "SOPHIE" && summary() >= 3 && !app.querySelector(".vr-note")) app.querySelector(".vr-paper").insertAdjacentHTML("beforeend", `<p class="vr-note">Sophie Brandt hält jedem Vorhalt stand. Vorerst.</p>`);
+        return;
+      }
+      const first = !vernBroken(p.id);
+      S.vern[key] = { e, t: res.text }; save();
+      closeTray();
+      li.classList.add("broken", "hit");
+      li.querySelector(".vr-act")?.remove();
+      li.querySelector(".vr-say").setAttribute("aria-disabled", "true");
+      li.insertAdjacentHTML("beforeend", `<div class="vr-conf"><span class="vr-wst">Widerspruch!</span><small>Vorgehalten: ${esc(evLabel(V, e))}</small><p>${esc(res.text)}</p></div>`);
+      sfx.stamp(); setTimeout(sfx.ok, 250);
+      const ov = document.createElement("div"); ov.className = "vr-flash"; ov.innerHTML = "<span>Widerspruch!</span>"; document.body.appendChild(ov); setTimeout(() => ov.remove(), 1300);
+      const paperEl = app.querySelector(".vr-paper"); paperEl.classList.remove("jolt"); void paperEl.offsetWidth; paperEl.classList.add("jolt");
+      tabs(); summary();
+      if (first) await probe();
+    };
+
+    app.querySelectorAll(".vr-p").forEach((b, k, all) => {
+      b.onclick = () => { if (busy) return; cur = b.dataset.p; S.vernP = cur; save(); sfx.key(); tabs(); paper(); const f = app.querySelector(".vr-paper"); f.classList.add("flip"); };
+      b.onkeydown = (e) => {
+        const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!d) return;
+        e.preventDefault(); const n = all[(k + d + all.length) % all.length]; n.focus(); n.click();
+      };
+    });
+    tabs(); paper(); probe();
+  }
+
+  // Protokoll der Vernehmung als Hilfsmittel für Anklage und Festnahme
+  function protoTool() {
+    const st = C.stages.find((s) => s.vern); if (!st) return "";
+    const V = st.vern;
+    const rows = V.persons.map((p) => {
+      const got = p.claims.map((c, i) => [c, S.vern[`${p.id}|${i}`]]).filter(([, b]) => b);
+      return `<div class="pr-p"><b>${esc(p.name)}</b>${got.length ? got.map(([c, b]) => `<p><s>„${esc(c.text)}“</s><br><small>${esc(evLabel(V, b.e))}:</small> ${esc(b.t)}</p>`).join("") : `<p class="muted">Kein Widerspruch.</p>`}</div>`;
+    }).join("");
+    return toolCard("🎙️", "Vernehmungsprotokoll", "Was ihr im Vernehmungsraum aufgedeckt habt", `<div class="proto">${rows}</div>`);
+  }
+
+  // ---------- Begründete Festnahme ----------
+  function arrestUI(st) {
+    const A = st.arrest;
+    S.arrest = S.arrest || {};
+    return `<form id="f" autocomplete="off" class="arrest">
+      <div class="ar-step"><span>1</span>Wer war die Frau auf dem Band?</div>
+      <div class="suspects single" data-n="${st.suspects.length}" role="radiogroup" aria-label="Tatverdächtige Person">${st.suspects.map((p) => `
+        <button type="button" class="sus" role="radio" data-id="${p.id}" aria-pressed="${S.arrest.p === p.id}" aria-checked="${S.arrest.p === p.id}">
+          <div class="mug"><span>${esc(initials(p.name))}</span><i>0214/99</i></div>
+          <div class="n">${esc(p.name)}</div><div class="r">${esc(p.role)}</div>
+        </button>`).join("")}</div>
+      <div class="ar-step"><span>2</span>Drei Beweise für den Haftbefehl</div>
+      <div class="warrant" id="war">
+        <div class="w-head"><b>Antrag auf Erlass eines Haftbefehls</b><small>Staatsanwaltschaft Bielefeld · Az. 0214/99 · Eilt!</small></div>
+        <div class="w-who">Beschuldigt: <b id="wwho">…</b></div>
+        ${A.slots.map((s, k) => `<div class="w-slot" data-s="${s.id}">
+          <button type="button" class="w-btn" aria-expanded="false"><span class="w-n">${k + 1}</span><span class="w-l"><b>${esc(s.label)}</b><small>${esc(s.sub)}</small></span><span class="w-v" data-v></span></button>
+        </div>`).join("")}
+        <div class="w-seal" aria-hidden="true">KK 11</div>
+      </div>
+      <button class="btn big" id="go">⚖️ Haftbefehl beantragen</button></form>`;
+  }
+
+  function wireArrest(st) {
+    const A = st.arrest;
+    let openS = null;
+    const upd = () => {
+      const p = st.suspects.find((x) => x.id === S.arrest.p);
+      $("#wwho").textContent = p ? p.name : "noch niemand ausgewählt";
+      $("#wwho").classList.toggle("empty", !p);
+      app.querySelectorAll(".w-slot").forEach((el) => {
+        const v = S.arrest[el.dataset.s];
+        el.classList.toggle("filled", !!v);
+        el.querySelector("[data-v]").innerHTML = v ? `<i class="vr-chip on"><b>${esc(evTag(v))}</b>${esc(evLabel(A, v))}</i>` : `<em>Beweis wählen</em>`;
+      });
+    };
+    const close = () => { app.querySelectorAll(".w-tray").forEach((t) => t.remove()); app.querySelectorAll(".w-btn").forEach((b) => b.setAttribute("aria-expanded", "false")); app.querySelectorAll(".w-slot").forEach((b) => b.classList.remove("open")); openS = null; };
+    const openSlot = (el) => {
+      close(); openS = el.dataset.s; el.classList.add("open");
+      el.querySelector(".w-btn").setAttribute("aria-expanded", "true");
+      const s = A.slots.find((x) => x.id === openS);
+      el.insertAdjacentHTML("beforeend", `<div class="w-tray"><div class="vr-tl">${esc(s.label)}: Welches Beweismittel belegt es?</div><div class="vr-chips">${evChips(A)}</div></div>`);
+      el.querySelectorAll(".vr-chip").forEach((c) => {
+        if (S.arrest[openS] === c.dataset.e) c.classList.add("on");
+        c.onclick = () => {
+          S.arrest[openS] = c.dataset.e; save(); sfx.key(); el.classList.remove("bad", "ok");
+          upd(); close();
+          const nxt = [...app.querySelectorAll(".w-slot")].find((x) => !S.arrest[x.dataset.s]);
+          if (nxt) openSlot(nxt); else $("#go").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
+      });
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    app.querySelectorAll(".w-btn").forEach((b) => b.onclick = () => { const el = b.closest(".w-slot"); sfx.key(); if (openS === el.dataset.s) close(); else openSlot(el); });
+    app.querySelectorAll(".sus").forEach((b) => b.onclick = () => {
+      app.querySelectorAll(".sus").forEach((o) => { o.setAttribute("aria-pressed", "false"); o.setAttribute("aria-checked", "false"); });
+      b.setAttribute("aria-pressed", "true"); b.setAttribute("aria-checked", "true");
+      S.arrest.p = b.dataset.id; save(); sfx.key(); upd();
+    });
+    upd();
+    $("#f").onsubmit = async (e) => {
+      e.preventDefault();
+      const fb = $("#fb");
+      if (!S.arrest.p) { fb.className = "feedback bad"; fb.textContent = "Wählt zuerst die Person aus, die ihr festnehmen wollt."; return; }
+      const miss = A.slots.filter((s) => !S.arrest[s.id]);
+      if (miss.length) { fb.className = "feedback bad"; fb.textContent = `Die Staatsanwältin braucht alle drei Beweise. Es fehlt: ${miss.map((s) => s.label).join(", ")}.`; openSlot(app.querySelector(`.w-slot[data-s="${miss[0].id}"]`)); return; }
+      close();
+      await check(st, [S.arrest.p, ...A.slots.map((s) => S.arrest[s.id])].join("+"), false);
+    };
+  }
+
+  // Rückmeldung bei falscher Festnahme: falsche Person (Spezialtext) oder welches Beweisfeld nicht trägt
+  async function arrestFb(st, ans) {
+    const [p, ...ev] = norm(ans).split("+");
+    const sp = st.specials[await sha(st.id + "|" + p)];
+    if (sp) return sp;
+    if ((await sha(`${st.id}|person|${p}`)) !== st.arrest.pk) return null;
+    const bad = [];
+    for (const [k, s] of st.arrest.slots.entries()) {
+      const ok = s.ok.includes(await sha(`${st.id}|${s.id}|${ev[k]}`));
+      const el = app.querySelector(`.w-slot[data-s="${s.id}"]`);
+      if (el) { el.classList.toggle("bad", !ok); el.classList.toggle("ok", ok); }
+      if (!ok) bad.push(dec(s.bad));
+    }
+    return bad.length ? `Die Person stimmt, aber der Antrag hält noch nicht. ${bad.join(" ")}` : null;
+  }
+
   // ---------- Hilfsmittel je Abschnitt ----------
   const AL = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   function toolCard(icon, title, sub, body) {
@@ -850,6 +1109,7 @@
     if (st.id === "taeter" && S.solved.kammer && S.solved.kammer.tape) html += tapeTool(S.solved.kammer.tape);
     if (st.id === "anklage" || st.id === "taeter") html += timelineTool();
     if ((st.id === "anklage" || st.id === "taeter") && S.solved.mobilbox && S.solved.mobilbox.voice) html += toolCard("📞", "Helenas Anrufbeantworter", `Die ${S.solved.mobilbox.voice.length} Nachrichten vom Tatabend, zum erneuten Abhören`, abPlayer(S.solved.mobilbox.voice, "abt"));
+    if ((st.id === "anklage" || st.id === "taeter") && S.vern && Object.keys(S.vern).length) html += protoTool();
     if (st.id === "kammer") html += bogenTool();
     if (st.id !== "zugang") html += notesTool(st);
     box.innerHTML = html ? `<div class="tools-head">🧰 Hilfsmittel der Spurensicherung</div>${html}` : "";
