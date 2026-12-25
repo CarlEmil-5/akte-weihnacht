@@ -1,37 +1,84 @@
 (() => {
   "use strict";
-  const C = window.CASE;
-  const KEY = "akte-0214-99";
+  const X = window.EXT || {};  // Erweiterungen (ext.js): Stationstypen, Spiele, Werkzeuge, Abspieler
+  const C1 = window.CASE;
+  const LOCKED = [window.CASE2].filter(Boolean);  // weitere Fälle: komplett verschlüsselt, das Kennwort entscheidet
+  const M1 = {
+    id: "fall1", key: "akte-0214-99", nr: "0214/99", title: "Tod im Weinkeller", years: 27,
+    boot: ["Lade Akte 0214/99 „Tod im Weinkeller“ …", "Status: WIEDERAUFNAHME angeordnet", "Freigabe für Sonderermittler … ERTEILT"],
+    certLine: "den seit 27 Jahren ungeklärten Mordfall<br><b>Akte 0214/99 – „Tod im Weinkeller“</b><br>am {DATUM} nach {DAUER} Ermittlungsarbeit aufgeklärt haben.",
+  };
+  const ZKEY = "akte-zentrale", AKTIV = "akte-aktiv";
+  // Aktiver Fall. In der Zentrale (keine Akte offen) sind C und M leer und S ist der Zentralenstand Z.
+  let C = null, M = null, KEY = ZKEY;
+  const isF1 = () => !!M && M.id === "fall1";
+  const nr = () => (M ? M.nr : "–");
   const $ = (s, el = document) => el.querySelector(s);
   const app = $("#app");
   const te = new TextEncoder(), td = new TextDecoder();
 
   const THEME_KEY = "akte-theme";
   let RESETTING = false;
+  const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
   const qs = new URLSearchParams(location.search);
-  if (qs.has("reset")) {
-    localStorage.removeItem(KEY);
-    sessionStorage.clear();
-    history.replaceState(null, "", location.pathname);
-  } else if (qs.has("v")) {
-    history.replaceState(null, "", location.pathname);  // Cache-Brecher nach „Fall neu starten“ wieder aus der Adresse nehmen
+  let Z = Object.assign(fresh(), read(ZKEY));
+  Z.cases = Z.cases || {};
+  let S = Z;
+  let aktiv = read(AKTIV);
+  {
+    const s1 = read(M1.key);
+    if (s1 && s1.solved && s1.solved.zugang) {  // Stand aus der Zeit mit nur einem Fall übernehmen
+      if (!aktiv) aktiv = { id: "fall1", code: (s1.ans && s1.ans.zugang) || "" };
+    } else if (s1 && s1.names && !Z.names) {  // eingetragen, aber noch ohne Zugangscode
+      Z.names = s1.names; Z.start = s1.start; Z.hints[M1.nr] = (s1.hints && s1.hints.zugang) || 0;
+    }
+    if (qs.has("reset")) {
+      wipe(aktiv ? aktiv.id : "fall1");
+      sessionStorage.clear();
+    }
+    knownNames();
+    if (qs.get("akte") === "neu") { Z.open = true; Z.start = Date.now(); saveZ(); }
+    // Schalter (auch der Cache-Brecher ?v=) wieder aus der Adresse nehmen
+    if (qs.has("reset") || qs.has("v") || qs.has("akte")) history.replaceState(null, "", location.pathname);
   }
-
-  let S = load();
   const setLight = (x, y) => { document.documentElement.style.setProperty("--mx", x + "px"); document.documentElement.style.setProperty("--my", y + "px"); };
   addEventListener("pointermove", (e) => setLight(e.clientX, e.clientY), { passive: true });
   addEventListener("pointerdown", (e) => setLight(e.clientX, e.clientY), { passive: true });
-  function load() {
-    try { return Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { return fresh(); }
+  function load() { return Object.assign(fresh(), read(KEY)); }
+  function saveZ() { try { localStorage.setItem(ZKEY, JSON.stringify(Z)); } catch { /* privat */ } }
+  // Namen und Ton aus einem vorhandenen Stand übernehmen
+  function knownNames() {
+    for (const k of [...(aktiv && Z.cases[aktiv.id] ? [Z.cases[aktiv.id].key] : []), M1.key, ...Object.values(Z.cases).map((c) => c.key)]) {
+      const s = read(k); if (!s) continue;
+      if (!Z.names && s.names) Z.names = s.names;
+      if (Z.sound === undefined && s.sound !== undefined) Z.sound = s.sound;
+    }
+  }
+  // Einen Fall vom Gerät löschen. Andere Fälle bleiben, danach geht es in der Zentrale weiter.
+  function wipe(id) {
+    const key = id === "fall1" ? M1.key : Z.cases[id] && Z.cases[id].key;
+    if (key) localStorage.removeItem(key);
+    localStorage.removeItem(AKTIV); aktiv = null;
+    const { cases, sound } = Z; delete cases[id];
+    const more = Object.values(cases).some((c) => read(c.key)) || !!read(M1.key);
+    Z = Object.assign(fresh(), { cases, open: more }); if (sound !== undefined) Z.sound = sound;
+    if (!C) S = Z;
+    saveZ();
   }
   function fresh() { return { names: null, start: null, end: null, solved: {}, hints: {}, wrong: 0, reveal: null, solvedBy: {} }; }
-  function save() { if (RESETTING) return; localStorage.setItem(KEY, JSON.stringify(S, (k, v) => (k === "audio" ? undefined : v))); }
+  function save() {
+    if (RESETTING) return;
+    // Tonaufnahmen (audio als Zeichenkette, src) sind zu groß für den Speicher, full() holt sie bei Bedarf
+    try { localStorage.setItem(KEY, JSON.stringify(S, (k, v) => (k === "src" || (k === "audio" && typeof v === "string") ? undefined : v))); }
+    catch (e) { console.warn("Stand konnte nicht gespeichert werden", e); }
+  }
   const FULL = {};
   async function full(id) {  // Audio liegt nur verschlüsselt vor und wird bei Bedarf neu entschlüsselt
-    if (FULL[id]) return FULL[id];
-    const st = C.stages.find((s) => s.id === id);
-    const p = S.ans && S.ans[id] ? await tryUnlock(st, S.ans[id]) : null;
-    return (FULL[id] = p || S.solved[id]);
+    const c = C, s = S, k = M.id + "/" + id;
+    if (FULL[k]) return FULL[k];
+    const st = c.stages.find((x) => x.id === id);
+    const p = st && s.ans && s.ans[id] ? await tryUnlock(st, s.ans[id], c.iter) : null;
+    return p ? (FULL[k] = p) : s.solved[id];
   }
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -39,7 +86,7 @@
   const norm = (s) => String(s).toUpperCase()
     .replace(/Ä/g, "AE").replace(/Ö/g, "OE").replace(/Ü/g, "UE").replace(/ß/g, "SS")
     .replace(/[^A-Z0-9+]/g, "");
-  const ub64 = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+  const ub64 = (b) => { const s = atob(b), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); return u; };
   const dec = (b) => td.decode(ub64(b));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -75,13 +122,27 @@
     const h = await crypto.subtle.digest("SHA-256", te.encode(s));
     return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
-  async function tryUnlock(stage, answer) {
+  // Weiteren Fall mit dem Kennwort entschlüsseln (null = falsches Kennwort)
+  const OPENED = new Map();
+  async function decryptCase(box, code) {
+    const a = norm(code); if (!a) return null;
+    const hit = OPENED.get(box); if (hit && hit.code === a) return hit.c;
+    try {
+      const base = await crypto.subtle.importKey("raw", te.encode(a), "PBKDF2", false, ["deriveKey"]);
+      const k = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: ub64(box.salt), iterations: box.iter, hash: "SHA-256" },
+        base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      const c = JSON.parse(td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(box.iv) }, k, ub64(box.ct))));
+      OPENED.set(box, { code: a, c });
+      return c;
+    } catch { return null; }
+  }
+  async function tryUnlock(stage, answer, iter = C.iter) {
     const a = norm(answer);
     if (!a) return null;
     const base = await crypto.subtle.importKey("raw", te.encode(a), "PBKDF2", false, ["deriveKey"]);
     for (const w of stage.wraps) {
       try {
-        const k = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: ub64(w.salt), iterations: C.iter, hash: "SHA-256" },
+        const k = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: ub64(w.salt), iterations: iter, hash: "SHA-256" },
           base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
         const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(w.iv) }, k, ub64(w.ct));
         const ck = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
@@ -92,11 +153,60 @@
     return null;
   }
 
-  const current = () => C.stages.findIndex((s) => !S.solved[s.id]);
+  const current = () => !C ? -1 : C.stages.findIndex((s) => !S.solved[s.id]);
   const fmtTime = (ms) => {
     const m = Math.max(0, Math.floor(ms / 60000)), h = Math.floor(m / 60);
     return h ? `${h} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
   };
+  const chrome = () => { document.querySelectorAll("[data-nr]").forEach((el) => { el.textContent = nr(); }); };
+
+  // ---------- Fälle: öffnen, wechseln, Zentrale ----------
+  async function findCase(code) {  // Welche Akte gehört zu diesem Kennwort?
+    if (await tryUnlock(C1.stages[0], code, C1.iter)) return { c: C1, m: M1 };
+    for (const box of LOCKED) { const c = await decryptCase(box, code); if (c) return { c, m: c.meta }; }
+    return null;
+  }
+  function activate({ c, m }, code) {
+    stopAll();
+    C = c; M = m; KEY = m.key; S = load();
+    if (!isF1()) S.x2 = S.x2 || {};
+    if (!S.names) S.names = Z.names;
+    if (S.sound === undefined && Z.sound !== undefined) S.sound = Z.sound;
+    Z.cases[m.id] = { key: m.key, nr: m.nr, title: m.title, n: c.stages.length, code };
+    Z.open = false; saveZ();
+    aktiv = { id: m.id, code };
+    try { localStorage.setItem(AKTIV, JSON.stringify(aktiv)); } catch { /* privat */ }
+    chrome(); syncSoundBtn();
+  }
+  async function resume(id) {  // Begonnenen Fall mit gespeichertem Kennwort wieder aufnehmen
+    if (id === "fall1") { activate({ c: C1, m: M1 }, (Z.cases.fall1 && Z.cases.fall1.code) || (aktiv && aktiv.id === id && aktiv.code) || ""); return true; }
+    const code = (Z.cases[id] && Z.cases[id].code) || (aktiv && aktiv.id === id && aktiv.code);
+    const hit = code ? await findCase(code) : null;
+    if (!hit || hit.m.id !== id) return false;
+    activate(hit, code); return true;
+  }
+  function toHub() {  // Zentrale mit der Karte „Akte öffnen“
+    stopAll();
+    if (C) { Z.names = S.names || Z.names; if (S.sound !== undefined) Z.sound = S.sound; }
+    C = null; M = null; KEY = ZKEY; S = Z;
+    Z.open = true; Z.start = Date.now(); saveZ();
+    chrome(); syncSoundBtn(); render();
+  }
+  function begun() {  // auf diesem Gerät begonnene Fälle
+    const list = [{ id: "fall1", ...M1, n: C1.stages.length }, ...Object.entries(Z.cases).filter(([id]) => id !== "fall1").map(([id, c]) => ({ id, ...c }))];
+    return list.map((c) => ({ c, s: M && M.id === c.id ? S : read(c.key) })).filter(({ s }) => s && s.solved && s.solved.zugang)
+      .map(({ c, s }) => ({ id: c.id, nr: c.nr, title: c.title, n: c.n, done: Math.min(c.n, Object.keys(s.solved).length), end: !!s.end, cur: !!M && M.id === c.id }));
+  }
+  const caseBtns = (list) => list.map((c) => `<button type="button" class="case-b" data-case="${esc(c.id)}"${c.cur ? ' aria-current="true"' : ""}>
+      <span class="case-t"><small>Akte ${esc(c.nr)}${c.cur ? " · geöffnet" : ""}</small><b>${esc(c.title)}</b></span>
+      <span class="case-p">${c.end ? "Gelöst ✓" : `${c.done} von ${c.n}`}</span>
+      <span class="case-bar" aria-hidden="true"><i style="width:${(100 * c.done / c.n).toFixed(0)}%"></i></span>
+    </button>`).join("");
+  async function switchTo(id) {
+    if (M && M.id === id) return;
+    if (await resume(id)) render(); else toHub();
+  }
+
   const today = () => new Date().toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
 
   // ---------- Effekte ----------
@@ -111,13 +221,15 @@
   async function boot() {
     if (sessionStorage.getItem("booted")) return;
     sessionStorage.setItem("booted", "1");
-    const lines = [
+    await terminal([
       "POLIZEI NRW · INPOL-Terminal 4.2",
       "Verbindung zum Polizeipräsidium Bielefeld … OK",
-      "Lade Akte 0214/99 „Tod im Weinkeller“ …",
-      "Status: WIEDERAUFNAHME angeordnet",
-      "Freigabe für Sonderermittler … ausstehend",
-    ];
+      "Archiv für ungelöste Fälle … bereit",
+      "Kennung der Sonderermittler … wird geprüft",
+    ]);
+  }
+  async function terminal(lines, speed = 18) {
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const o = document.createElement("div");
     o.className = "boot";
     o.innerHTML = `<div class="boot-in"></div><button class="boot-skip" type="button">Überspringen</button>`;
@@ -128,7 +240,8 @@
     for (const l of lines) {
       const p = document.createElement("div");
       box.appendChild(p);
-      for (const ch of l) { if (skip) break; p.textContent += ch; await sleep(18); }
+      if (still) p.textContent = l;
+      else for (const ch of l) { if (skip) break; p.textContent += ch; await sleep(speed); }
       if (skip) break;
       await sleep(260);
     }
@@ -145,12 +258,13 @@
     renderArchive();
     if (scroll) window.scrollTo({ top: 0, behavior: "smooth" });
     stopAll();
+    if (!C) return S.names ? renderOpen() : renderStart();
     if (!S.names) return renderStart();
     if (S.reveal) {
       const st = C.stages.find((s) => s.id === S.reveal);
       const p = st && S.solved[st.id];
       if (!p) { S.reveal = null; save(); return render(false); }
-      if (p.tape && !S.tapeDone) return renderVault(p, st.id);
+      if (isF1() && p.tape && !S.tapeDone) return renderVault(p, st.id);
       if (p.final) return renderFinal();
       return renderReveal(st);
     }
@@ -161,12 +275,12 @@
 
   function renderProgress() {
     const i = current();
-    $("#progress").innerHTML = C.stages.map((s, k) =>
+    $("#progress").innerHTML = !C ? "" : C.stages.map((s, k) =>
       `<div class="tab ${S.solved[s.id] ? "done" + (S.reveal === s.id ? " just" : "") : k === i && S.names ? "now" : ""}" title="${esc(s.label)}"></div>`).join("");
   }
 
   function renderWall() {
-    const pins = C.stages.filter((s) => S.solved[s.id] && S.solved[s.id].pin && !(S.solved[s.id].tape && !S.tapeDone)).map((s) => S.solved[s.id].pin);
+    const pins = !C ? [] : C.stages.filter((s) => S.solved[s.id] && S.solved[s.id].pin && !(S.solved[s.id].tape && !S.tapeDone)).map((s) => S.solved[s.id].pin);
     const wall = $("#wall");
     wall.hidden = pins.length === 0;
     $("#wall-list").innerHTML = pins.map((p, k) => `
@@ -213,7 +327,7 @@
   }
 
   function renderArchive() {
-    const done = C.stages.filter((s) => S.solved[s.id] && s.id !== S.reveal && !S.solved[s.id].final);
+    const done = !C ? [] : C.stages.filter((s) => S.solved[s.id] && s.id !== S.reveal && !S.solved[s.id].final);
     $("#archive").hidden = done.length === 0;
     $("#archive-list").innerHTML = done.map((s) => {
       const p = S.solved[s.id];
@@ -229,8 +343,8 @@
         <div>
           <div class="id-label">Dienstausweis · Sonderermittler</div>
           <div class="id-name">${esc(S.names)}</div>
-          <div class="id-meta">KK 11 · Ungelöste Fälle · seit ${new Date(S.start).toLocaleDateString("de-DE")}</div>
-          <div class="id-meta">Zuständig für: Akte 0214/99</div>
+          <div class="id-meta">KK 11 · Ungelöste Fälle · seit ${new Date(S.start || Date.now()).toLocaleDateString("de-DE")}</div>
+          <div class="id-meta">Zuständig für: Akte ${esc(nr())}</div>
         </div>
       </div>
     </div>`;
@@ -243,7 +357,7 @@
         <h1>Ermittlungsportal</h1>
         <p class="q">Zugriff nur für die zuständigen Sonderermittler. Bitte tragt euch für das Protokoll ein.</p>
         <form id="f" autocomplete="off">
-          <input type="text" class="names" id="n" placeholder="Eure Vornamen, z. B. Anna & Thomas" maxlength="60" required aria-label="Eure Namen" style="width:100%">
+          <input type="text" class="names" id="n" placeholder="Eure Vornamen, z. B. Anna & Thomas" maxlength="60" value="${esc(S.names || "")}" required aria-label="Eure Namen" style="width:100%">
           <div class="scanner">
             <button type="button" class="finger" id="fp" aria-label="Fingerabdruck scannen: gedrückt halten">
               <svg viewBox="0 0 100 100" class="ring"><circle cx="50" cy="50" r="46" pathLength="100"/></svg>
@@ -274,7 +388,7 @@
         done = true; clearInterval(ticks); fp.classList.remove("scanning"); fp.classList.add("ok");
         stx.textContent = "Identität bestätigt. Willkommen im Dienst."; stx.className = "scan-txt good"; sfx.ok();
         S.names = v; S.start = Date.now(); save();
-        setTimeout(render, 900);
+        setTimeout(() => render(), 900);
       }, 1400);
     };
     fp.addEventListener("pointerdown", startScan);
@@ -282,6 +396,68 @@
     fp.addEventListener("keydown", (e) => { if (e.repeat) return; if (e.key === "Enter" || e.key === " ") startScan(e); });
     fp.addEventListener("keyup", () => stop());
     $("#f").onsubmit = (e) => { e.preventDefault(); fp.focus(); };
+  }
+
+  // Karte „Akte öffnen“: Der Zugangscode entscheidet, welcher Fall kommt
+  function renderOpen() {
+    const list = begun();
+    app.innerHTML = `
+      ${idCard()}
+      <div class="card" id="card">
+        <div class="kicker"><span class="chip env">Zentrale</span><span class="chip">Archiv KK 11</span></div>
+        <h1>Akte öffnen</h1>
+        <p class="q">Jede Akte ist mit einem eigenen Kennwort gesichert. Es ist der Zugangscode, der in euren Unterlagen versteckt ist. Wie lautet es?</p>
+        <form id="f" class="field" autocomplete="off">
+          <input type="text" id="a" placeholder="Kennwort" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Kennwort der Akte">
+          <button class="btn" id="go">Öffnen</button></form>
+        <div class="feedback" id="fb" role="status"></div>
+        <div class="hints" id="hints"></div>
+      </div>
+      ${list.length ? `<section class="begun"><h2>Bereits geöffnete Akten</h2><div class="case-list">${caseBtns(list)}</div></section>` : ""}
+      <button type="button" class="ghost names-b" id="nm">✏️ Namen ändern</button>`;
+    $("#f").onsubmit = (e) => { e.preventDefault(); openCode($("#a").value, false); };
+    $("#nm").onclick = () => renderStart();
+    app.querySelectorAll("[data-case]").forEach((b) => { b.onclick = () => { sfx.key(); switchTo(b.dataset.case); }; });
+    renderOpenHints();
+  }
+
+  function renderOpenHints() {
+    const files = [{ nr: M1.nr, hints: C1.stages[0].hints, solve: C1.stages[0].solve }, ...LOCKED.map((b) => ({ nr: b.nr, hints: b.hints || [], solve: b.solve }))];
+    if (files.length === 1) Z.file = files[0].nr;
+    const f = files.find((x) => x.nr === Z.file), box = $("#hints");
+    box.innerHTML = `${files.length > 1 ? `<div class="hint-head">Hilfe aus dem Präsidium</div>
+      <p class="file-q" id="fq">Zu welcher Akte braucht ihr Hilfe? Das Aktenzeichen steht auf eurem Einsatzbefehl.</p>
+      <div class="files" role="group" aria-labelledby="fq">${files.map((x) => `<button type="button" class="file-b" data-nr="${esc(x.nr)}" aria-pressed="${x === f}">Akte ${esc(x.nr)}</button>`).join("")}</div>` : ""}<div id="fh" class="hints-in"></div>`;
+    box.querySelectorAll(".file-b").forEach((b) => { b.onclick = () => { Z.file = b.dataset.nr; saveZ(); sfx.key(); renderOpenHints(); $(`.file-b[aria-pressed="true"]`, box)?.focus({ preventScroll: true }); }; });
+    if (f && f.hints.length) hintUI($("#fh"), f.hints, () => Z.hints[f.nr] || 0, (n) => { Z.hints[f.nr] = n; saveZ(); }, () => openCode(dec(f.solve), true),
+      files.length > 1 ? `Tipps zu Akte ${esc(f.nr)}` : undefined);
+  }
+
+  async function openCode(code, bySolution) {
+    const fb = $("#fb");
+    if (!norm(code)) { fb.className = "feedback bad"; fb.textContent = "Bitte erst etwas eingeben."; return; }
+    const release = lockUI(fb);
+    const [hit] = await Promise.all([findCase(code), sleep(1200)]);
+    if (C || !fb.isConnected) return;
+    if (!hit) {
+      Z.wrong++; saveZ();
+      const h = await sha("zugang|" + norm(code));
+      return rejected(fb, [C1.stages[0].specials, ...LOCKED.map((b) => b.specials)].map((s) => s && s[h]).find(Boolean), release);
+    }
+    const { wrong, start } = Z, used = Z.hints[hit.m.nr] || 0, gate = hit.c.stages[0];
+    const p = await tryUnlock(gate, code, hit.c.iter);
+    activate(hit, code);
+    const first = !S.solved[gate.id];
+    if (first) {  // Vorarbeit aus der Zentrale zählt für diesen Fall
+      S.wrong += wrong;
+      if (used) S.hints[gate.id] = Math.max(used, S.hints[gate.id] || 0);
+      if (!S.start) S.start = start && Date.now() - start < 12 * 3600e3 ? start : Date.now();
+      if (p) { FULL[M.id + "/" + gate.id] = p; S.ans = S.ans || {}; S.ans[gate.id] = code; S.solved[gate.id] = p; S.reveal = gate.id; S.solvedBy[gate.id] = bySolution ? "tipp" : "selbst"; }
+    }
+    Z.wrong = 0; delete Z.hints[hit.m.nr]; delete Z.file; saveZ(); save();
+    siren(); granted();
+    if (first && M.boot && M.boot.length) { const s0 = S; await sleep(1150); await terminal(M.boot, 14); if (S !== s0) return; }
+    render();
   }
 
   // ---------- Bandrauschen + Geräusche ----------
@@ -381,7 +557,7 @@
     const t = p.tape;
     app.innerHTML = `
       <div class="card vault-card">
-        <div class="kicker"><span class="chip env">Asservatenkammer</span><span class="chip">Kiste 0214/99</span></div>
+        <div class="kicker"><span class="chip env">Asservatenkammer</span><span class="chip">Kiste ${esc(M.nr)}</span></div>
         <div class="vault" id="vault"><button type="button" class="btn big" id="vopen">🔓 Tresor öffnen</button><div class="door"><div class="dial" id="dial">${Array.from({ length: 10 }, (_, k) => `<span style="--a:${k * 36}deg">${k}</span>`).join("")}<i></i></div><div class="bolt b1"></div><div class="bolt b2"></div></div></div>
         <div id="inside" hidden>
           <h1>📼 Ein Band, das nie jemand gehört hat</h1>
@@ -533,22 +709,27 @@
     brief: { icon: "🧩", title: "Das zerrissene Foto", sub: "In Adlers Schreibtisch lag ein zerschnittenes Polaroid. Schiebt die Teile zurecht. Tippt dazu auf ein Teil neben der Lücke.", init: slideGame },
     anklage: { icon: "📷", title: "Retuschiertes Tatortfoto", sub: "Bei der Leichenschau 1999 wurde der Keller fotografiert. Vom selben Negativ gibt es zwei Abzüge, einer wurde später verändert. Findet die 5 Unterschiede und tippt sie im unteren Bild an.", init: diffGame },
   };
-  function gameDone(st) { return !GAMES[st.id] || (S.games && S.games[st.id]); }
+  const gameOf = (st) => {
+    if (st.game) { const init = (X.games || {})[st.game.type]; return init ? { ...st.game, init: (box, win, say) => init(box, win, say, st.game.data || {}, ctx) } : null; }
+    return (isF1() && GAMES[st.id]) || null;
+  };
+  function gameDone(st) { return !gameOf(st) || (S.games && S.games[st.id]); }
   function renderGame(st) {
-    const g = GAMES[st.id], i = C.stages.indexOf(st);
+    const g = gameOf(st), i = C.stages.indexOf(st);
     app.innerHTML = `
       <div class="card game" id="card">
         <div class="kicker"><span class="chip env">Freigabe für Umschlag ${st.envelope}</span><span class="chip">Schritt ${i + 1} von ${C.stages.length}</span></div>
-        <h1>${g.icon} ${g.title}</h1>
-        <p class="q">${g.sub}</p>
+        <h1>${g.icon || ""} ${g.title}</h1>
+        <p class="q">${g.sub || ""}</p>
         <div id="game"></div>
         <div class="feedback" id="gfb" role="status"></div>
         <button type="button" class="ghost skip" id="skip">Spiel überspringen</button>
       </div>`;
     const win = (msg) => {
+      if (!$("#skip")) return;
       S.games = S.games || {}; S.games[st.id] = "ok"; save();
       sfx.ok(); setTimeout(sfx.stamp, 250);
-      const fb = $("#gfb"); fb.className = "feedback good"; fb.innerHTML = `<b>Freigabe erteilt.</b> ${msg}`;
+      const fb = $("#gfb"); fb.className = "feedback good"; fb.innerHTML = `<b>Freigabe erteilt.</b> ${[msg, g.win].filter(Boolean).join(" ")}`;
       $("#skip").remove();
       $("#game").insertAdjacentHTML("afterend", `<div class="stamp-ok">FREIGEGEBEN</div><button class="btn big" id="gon">Weiter zur Akte →</button>`);
       $("#gon").onclick = () => render();
@@ -566,7 +747,7 @@
   function memoryGame(box, win, say) {
     const items = [["🍷", "Weinflasche"], ["🔑", "Kellerschlüssel"], ["🕯️", "Kerze"], ["📜", "Brief"], ["👣", "Schuhabdruck"], ["🕰️", "Taschenuhr"], ["🧤", "Handschuh"], ["🚗", "Reifenspur"]];
     const cards = shuffle([...items, ...items].map((it, k) => ({ it, k })));
-    box.innerHTML = `<div class="mem">${cards.map((c, k) => `<button type="button" class="mc" data-k="${k}" aria-label="Verdeckte Karte"><span class="mf">AKTE<br>0214/99</span><span class="mb"><i>${c.it[0]}</i><small>${c.it[1]}</small></span></button>`).join("")}</div><div class="g-stat" id="gs">Züge: 0 · Paare: 0/8</div>`;
+    box.innerHTML = `<div class="mem">${cards.map((c, k) => `<button type="button" class="mc" data-k="${k}" aria-label="Verdeckte Karte"><span class="mf">AKTE<br>${esc(M.nr)}</span><span class="mb"><i>${c.it[0]}</i><small>${c.it[1]}</small></span></button>`).join("")}</div><div class="g-stat" id="gs">Züge: 0 · Paare: 0/8</div>`;
     let open = [], moves = 0, pairs = 0, lock = false;
     box.querySelectorAll(".mc").forEach((b) => b.onclick = () => {
       if (lock || b.classList.contains("up")) return;
@@ -706,35 +887,40 @@
   function renderPuzzle(st) {
     if (!gameDone(st)) return renderGame(st);
     const i = C.stages.indexOf(st);
-    const single = st.type === "suspects" && (st.single || st.max === 1 || st.id === "taeter");
-    let input = "";
-    if (st.type === "text") {
-      input = `<form id="f" class="field" autocomplete="off">
-        <input type="text" id="a" placeholder="${esc(st.placeholder)}" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Antwort">
-        <button class="btn" id="go">Prüfen</button></form>`;
+    const single = st.type === "suspects" && (st.single || st.max === 1);
+    const xt = (X.types || {})[st.type];
+    const textInput = () => `<form id="f" class="field" autocomplete="off">
+        <input type="text" id="a" placeholder="${esc(st.placeholder || "")}" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Antwort">
+        <button class="btn" id="go">${esc(st.button || "Prüfen")}</button></form>`;
+    let input = "", ext = false;
+    if (xt) {
+      try { input = xt.html(st, ctx); ext = true; } catch (e) { console.error(e); input = textInput(); }
+    } else if (st.type === "text") {
+      input = textInput();
     } else if (st.type === "suspects") {
       input = `<form id="f"><div class="suspects${single ? " single" : ""}" data-n="${st.suspects.length}" ${single ? 'role="radiogroup" aria-label="Verdächtige"' : ""}>${st.suspects.map((p) => `
         <button type="button" class="sus" data-id="${p.id}" aria-pressed="false">
-          <div class="mug"><span>${p.name.replace("Dr. ", "").split(" ").map((w) => w[0]).join("")}</span><i>0214/99</i></div>
+          <div class="mug"><span>${esc(initials(p.name))}</span><i>${esc(M.nr)}</i></div>
           <div class="n">${esc(p.name)}</div><div class="r">${esc(p.role)}</div>
         </button>`).join("")}</div>
-        <button class="btn big" id="go">${single ? "Festnahme anordnen" : "Anklage erheben"}</button></form>`;
+        <button class="btn big" id="go">${esc(st.button || (single ? "Festnahme anordnen" : "Anklage erheben"))}</button></form>`;
     } else if (st.type === "phone") {
       input = keypadInput();
     } else if (st.type === "interrogation") {
       input = vernUI(st);
     } else if (st.type === "arrest") {
       input = arrestUI(st);
-    } else {
+    } else if (st.type === "code") {
       input = `<form id="f" autocomplete="off"><div class="lock">${[0, 1, 2, 3].map((k) =>
         `<input inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" aria-label="Ziffer ${k + 1}" data-k="${k}">`).join("")}</div>
-        <button class="btn big" id="go">Asservatenkammer öffnen</button></form>`;
-    }
+        <button class="btn big" id="go">${esc(st.button || (isF1() ? "Asservatenkammer öffnen" : "Öffnen"))}</button></form>`;
+    } else input = textInput();
     app.innerHTML = `
       ${i === 0 ? idCard() : ""}
       <div class="card" id="card">
         <div class="kicker"><span class="chip env">Umschlag ${st.envelope}</span><span class="chip">Schritt ${i + 1} von ${C.stages.length}</span></div>
         <h1>${esc(st.label)}</h1>
+        ${st.open ? `<p class="open-env">✉️ <b>${esc(st.open)}</b></p>` : ""}
         <p class="q">${esc(st.question)}</p>
         ${input}
         <div class="feedback" id="fb" role="status"></div>
@@ -743,14 +929,15 @@
       <div id="tools"></div>`;
     renderHints(st);
     renderTools(st);
-    if ((st.id === "kammer" || st.id === "taeter") && S.deadline) {
+    if (isF1() && (st.id === "kammer" || st.id === "taeter") && S.deadline) {
       $("#card").insertAdjacentHTML("afterbegin", `<div class="deadline">⏳ Frist des Haftrichters <b id="dl">23:12:00</b></div>`);
       const tick = () => { const el = $("#dl"); if (!el) return clearInterval(iv); const s = Math.min(23 * 3600 + 12 * 60 + Math.floor((Date.now() - S.deadline) / 1000), 23 * 3600 + 57 * 60 + 59); el.textContent = [s / 3600, (s % 3600) / 60, s % 60].map((n) => String(Math.floor(n)).padStart(2, "0")).join(":"); };
       const iv = setInterval(tick, 1000); tick();
     }
 
+    if (ext) { xt.wire(st, ctx, (ans) => check(st, String(ans), false)); return; }
     const getAnswer = () => {
-      if (st.type === "text" || st.type === "phone") return $("#a").value;
+      if ($("#a")) return $("#a").value;
       if (st.type === "suspects") return [...app.querySelectorAll(".sus[aria-pressed=true]")].map((b) => b.dataset.id).sort().join("+");
       return [...app.querySelectorAll(".lock input")].map((x) => x.value).join("");
     };
@@ -782,22 +969,47 @@
 
   async function check(st, ans, bySolution) {
     const fb = $("#fb");
-    if (!norm(ans)) { fb.className = "feedback bad"; fb.textContent = st.type === "suspects" ? (st.id === "taeter" || st.single ? "Wählt eine Person aus." : "Wählt mindestens eine Person aus.") : "Bitte erst etwas eingeben."; return; }
-    app.querySelectorAll("button").forEach((b) => b.disabled = true);
-    fb.className = "feedback";
-    fb.innerHTML = `<span class="checking"><span class="spin"></span>${pick(["Abgleich mit der Beweisdatenbank …", "Prüfe gegen die Akte …", "Spurensicherung wertet aus …"])}</span>`;
+    if (!norm(ans)) { fb.className = "feedback bad"; fb.textContent = st.type === "suspects" ? (st.single || st.max === 1 ? "Wählt eine Person aus." : "Wählt mindestens eine Person aus.") : "Bitte erst etwas eingeben."; return; }
+    const s0 = S, release = lockUI(fb);
     const [res] = await Promise.all([tryUnlock(st, ans), sleep(1200)]);
+    if (S !== s0) return;  // inzwischen wurde die Akte gewechselt
     if (res) {
-      FULL[st.id] = res; S.ans = S.ans || {}; S.ans[st.id] = ans;
+      FULL[M.id + "/" + st.id] = res; S.ans = S.ans || {}; S.ans[st.id] = ans;
       S.solved[st.id] = res; S.reveal = st.id; S.solvedBy[st.id] = bySolution ? "tipp" : "selbst";
       if (res.final) S.end = Date.now();
       save(); siren();
-      if (!res.final) { const ov = document.createElement("div"); ov.className = "access"; ov.innerHTML = "<span>ZUGRIFF GEWÄHRT</span>"; document.body.appendChild(ov); setTimeout(() => ov.remove(), 1400); }
+      if (!res.final) granted();
       render(); return;
     }
-    S.wrong++; save(); sfx.wrong();
+    S.wrong++; save();
     if (st.type === "phone" && app._kpReset) { const d = $("#abd"); if (d) { d.classList.add("bad"); setTimeout(() => { d.classList.remove("bad"); app._kpReset(); }, 900); } }
-    const special = st.type === "arrest" ? await arrestFb(st, ans) : st.specials[await sha(st.id + "|" + norm(ans))];
+    const special = st.type === "arrest" ? await arrestFb(st, ans) : (st.specials || {})[await sha(st.id + "|" + norm(ans))];
+    rejected(fb, [special, await partsFb(st, ans)].filter(Boolean).join(" "), release);
+  }
+
+  // Teilweise richtig: „5 von 9 stimmen bereits“
+  async function partsFb(st, ans) {
+    const f = (X.partsOf || {})[st.type];
+    if (!f || !st.parts || !st.parts.length) return null;
+    const got = f(ans), n = st.parts.length;
+    const ok = (await Promise.all(st.parts.map((h, i) => sha(`${st.id}|${i}|${got[i]}`).then((x) => x === h)))).filter(Boolean).length;
+    return ok ? `Noch nicht ganz: ${ok} von ${n} ${ok === 1 ? "stimmt" : "stimmen"} bereits.` : `Davon stimmt noch nichts (0 von ${n}).`;
+  }
+
+  // Gemeinsames Verhalten beim Prüfen (Stationen und „Akte öffnen“)
+  function lockUI(fb) {
+    const bs = [...app.querySelectorAll("button")].filter((b) => !b.disabled);
+    bs.forEach((b) => { b.disabled = true; });
+    fb.className = "feedback";
+    fb.innerHTML = `<span class="checking"><span class="spin"></span>${pick(["Abgleich mit der Beweisdatenbank …", "Prüfe gegen die Akte …", "Spurensicherung wertet aus …"])}</span>`;
+    return () => bs.forEach((b) => { b.disabled = false; });
+  }
+  function granted() {
+    const ov = document.createElement("div"); ov.className = "access"; ov.innerHTML = "<span>ZUGRIFF GEWÄHRT</span>";
+    document.body.appendChild(ov); setTimeout(() => ov.remove(), 1400);
+  }
+  function rejected(fb, special, release) {
+    sfx.wrong();
     fb.className = "feedback " + (special ? "hint" : "bad");
     fb.textContent = special || pick([
       "Kein Treffer in der Datenbank. Prüft eure Ermittlungen noch einmal.",
@@ -808,17 +1020,18 @@
     fb.scrollIntoView({ behavior: "smooth", block: "nearest" });
     const card = $("#card");
     card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
-    app.querySelectorAll("button").forEach((b) => b.disabled = false);
+    release();
   }
 
   function renderHints(st) {
-    const used = S.hints[st.id] || 0;
-    const n = st.hints.length;
-    const box = $("#hints");
-    let html = `<div class="hint-head">Hilfe aus dem Präsidium <span>${used}/${n}</span></div>`;
+    hintUI($("#hints"), st.hints, () => S.hints[st.id] || 0, (n) => { S.hints[st.id] = n; save(); }, () => check(st, dec(st.solve), true));
+  }
+  function hintUI(box, hints, get, set, solve, head = "Hilfe aus dem Präsidium") {
+    const used = Math.min(get(), hints.length), n = hints.length;
+    let html = `<div class="hint-head">${head} <span>${used}/${n}</span></div>`;
     for (let k = 0; k < used; k++) {
       const last = k === n - 1;
-      html += `<div class="hintbox ${last ? "solution" : ""}"><b>${last ? "Lösung" : "Tipp " + (k + 1)}:</b> ${esc(dec(st.hints[k]))}</div>`;
+      html += `<div class="hintbox ${last ? "solution" : ""}"><b>${last ? "Lösung" : "Tipp " + (k + 1)}:</b> ${esc(dec(hints[k]))}</div>`;
     }
     if (used === n) html += `<button type="button" class="btn big" id="solve">Lösung eintragen und weiter →</button>`;
     else html += `<button type="button" class="ghost" id="hb">${used === n - 1 ? "🗝️ Lösung anzeigen" : `🔍 Tipp ${used + 1} anfordern`}</button>`;
@@ -828,18 +1041,17 @@
       let armed = false;
       hb.onclick = () => {
         if (!armed) { armed = true; hb.classList.add("armed"); hb.textContent = used === n - 1 ? "Wirklich die Lösung? Nochmal tippen" : "Sicher? Nochmal tippen"; return; }
-        S.hints[st.id] = used + 1; save(); renderHints(st);
+        set(used + 1); hintUI(box, hints, get, set, solve, head);
         box.lastElementChild.previousElementSibling.scrollIntoView({ behavior: "smooth", block: "center" });
       };
     }
     const sv = $("#solve");
-    if (sv) sv.onclick = () => check(st, dec(st.solve), true);
+    if (sv) sv.onclick = solve;
   }
 
-
   // ---------- Vernehmung (Aussagen + Vorhalt) ----------
-  const initials = (n) => n.replace("Dr. ", "").split(" ").map((w) => w[0]).join("");
-  const firstName = (n) => n.replace("Dr. ", "").split(" ")[0];
+  const initials = (n) => n.replace(/(Prof|Dr)\. /g, "").split(" ").map((w) => w[0]).join("");
+  const firstName = (n) => n.replace(/(Prof|Dr)\. /g, "").split(" ")[0];
   const evTag = (id) => (/^B\d+$/.test(id) ? id.slice(1) : id === "O" ? "Obd" : id);
   const evLabel = (V, id) => { const e = V.evidence.find((x) => x.id === id); return e ? e.label : id; };
   const evChips = (V, cls = "") => V.evidence.map((e) => `<button type="button" class="vr-chip ${cls}" data-e="${esc(e.id)}"><b>${esc(evTag(e.id))}</b>${esc(e.label)}</button>`).join("");
@@ -902,7 +1114,8 @@
     const probe = async () => {  // Ergeben die überführten Personen die Lösung? (nur über den Schlüssel prüfbar)
       const ids = V.persons.filter((p) => vernBroken(p.id)).map((p) => p.id).sort().join("+");
       if (!ids || ids.split("+").length < 2) return;
-      if (await tryUnlock(st, ids)) { ready = ids; summary(); sfx.ok(); setTimeout(sfx.stamp, 200); $("#vrs").scrollIntoView({ behavior: "smooth", block: "center" }); }
+      const s0 = S, hit = await tryUnlock(st, ids);
+      if (hit && S === s0) { ready = ids; summary(); sfx.ok(); setTimeout(sfx.stamp, 200); $("#vrs").scrollIntoView({ behavior: "smooth", block: "center" }); }
     };
 
     const paper = () => {
@@ -956,7 +1169,8 @@
       chip.classList.add("pressed"); sfx.key();
       li.querySelectorAll(".vr-chip").forEach((c) => c.disabled = true);
       bubble(li, p, `<span class="vr-dots"><i></i><i></i><i></i></span>`, "wait");
-      const [res] = await Promise.all([vernTry(st, p, i, e), sleep(700)]);
+      const s0 = S, [res] = await Promise.all([vernTry(st, p, i, e), sleep(700)]);
+      if (S !== s0) return;
       busy = false;
       if (!res.hit) {
         S.vernTried[key] = [...new Set([...(S.vernTried[key] || []), e])]; save();
@@ -1011,12 +1225,12 @@
       <div class="ar-step"><span>1</span>Wer war die Frau auf dem Band?</div>
       <div class="suspects single" data-n="${st.suspects.length}" role="radiogroup" aria-label="Tatverdächtige Person">${st.suspects.map((p) => `
         <button type="button" class="sus" role="radio" data-id="${p.id}" aria-pressed="${S.arrest.p === p.id}" aria-checked="${S.arrest.p === p.id}">
-          <div class="mug"><span>${esc(initials(p.name))}</span><i>0214/99</i></div>
+          <div class="mug"><span>${esc(initials(p.name))}</span><i>${esc(M.nr)}</i></div>
           <div class="n">${esc(p.name)}</div><div class="r">${esc(p.role)}</div>
         </button>`).join("")}</div>
       <div class="ar-step"><span>2</span>Drei Beweise für den Haftbefehl</div>
       <div class="warrant" id="war">
-        <div class="w-head"><b>Antrag auf Erlass eines Haftbefehls</b><small>Staatsanwaltschaft Bielefeld · Az. 0214/99 · Eilt!</small></div>
+        <div class="w-head"><b>Antrag auf Erlass eines Haftbefehls</b><small>Staatsanwaltschaft Bielefeld · Az. ${esc(M.nr)} · Eilt!</small></div>
         <div class="w-who">Beschuldigt: <b id="wwho">…</b></div>
         ${A.slots.map((s, k) => `<div class="w-slot" data-s="${s.id}">
           <button type="button" class="w-btn" aria-expanded="false"><span class="w-n">${k + 1}</span><span class="w-l"><b>${esc(s.label)}</b><small>${esc(s.sub)}</small></span><span class="w-v" data-v></span></button>
@@ -1104,17 +1318,24 @@
     const box = $("#tools");
     if (!box) return;
     let html = "";
-    if (st.id === "obduktion") html += wheelTool();
-    if (st.id === "brief") html += stencilTool();
-    if (st.id === "taeter" && S.solved.kammer && S.solved.kammer.tape) html += tapeTool(S.solved.kammer.tape);
-    if (st.id === "anklage" || st.id === "taeter") html += timelineTool();
-    if ((st.id === "anklage" || st.id === "taeter") && S.solved.mobilbox && S.solved.mobilbox.voice) html += toolCard("📞", "Helenas Anrufbeantworter", `Die ${S.solved.mobilbox.voice.length} Nachrichten vom Tatabend, zum erneuten Abhören`, abPlayer(S.solved.mobilbox.voice, "abt"));
-    if ((st.id === "anklage" || st.id === "taeter") && S.vern && Object.keys(S.vern).length) html += protoTool();
-    if (st.id === "kammer") html += bogenTool();
+    const f1 = isF1();
+    const xs = (st.tools || []).map((t) => ({ t, x: (X.tools || {})[t.type] })).filter(({ x }) => x);
+    if (f1) {
+      if (st.id === "obduktion") html += wheelTool();
+      if (st.id === "brief") html += stencilTool();
+      if (st.id === "taeter" && S.solved.kammer && S.solved.kammer.tape) html += tapeTool(S.solved.kammer.tape);
+      if (st.id === "anklage" || st.id === "taeter") html += timelineTool();
+      if (st.id === "kammer") html += bogenTool();
+    }
+    xs.forEach((o) => {
+      try { const card = toolCard(o.t.icon || "🔎", o.t.title, o.t.sub || "", o.x.html(o.t, st, ctx)); html += o.t.open === false ? card.replace(" open>", ">") : card; o.ok = true; } catch (e) { console.error(e); }
+    });
     if (st.id !== "zugang") html += notesTool(st);
     box.innerHTML = html ? `<div class="tools-head">🧰 Hilfsmittel der Spurensicherung</div>${html}` : "";
     const n = $("#notes");
     if (n) n.oninput = () => { S.notes[st.id] = n.value; save(); };
+    xs.forEach((o) => { if (o.ok && o.x.wire) try { o.x.wire(o.t, st, ctx); } catch (e) { console.error(e); } });
+    if (!f1) return;
     if (st.id === "obduktion") wireWheel();
     if (st.id === "brief") wireStencilDrag();
     if (st.id === "anklage" || st.id === "taeter") { wireTimeline(); if (S.solved.mobilbox && S.solved.mobilbox.voice) wireAb("abt", "mobilbox"); }
@@ -1242,6 +1463,11 @@
     };
   }
 
+  // Tonaufnahme einer Freigabe über den Abspieler aus ext.js. Die Tondaten kommen erst bei Bedarf aus full().
+  const hasAudio = (p) => p.audio && typeof p.audio === "object" && X.player;
+  const audioHtml = (p, id) => (hasAudio(p) ? X.player(p.audio, id, ctx) : "");
+  const audioWire = (p, id, sid) => { if (hasAudio(p) && X.wirePlayer) X.wirePlayer(id, async () => ((await full(sid)) || {}).audio, ctx); };
+
   function renderReveal(st) {
     const p = S.solved[st.id];
     app.innerHTML = `
@@ -1249,13 +1475,15 @@
         <div class="stamp">FREIGEGEBEN</div>
         <h1>${esc(p.title)}</h1>
         ${fill(p.html)}
-        <div class="next">${p.next}</div>
+        ${p.next ? `<div class="next">${p.next}</div>` : ""}
       </div>
+      ${audioHtml(p, "aur")}
       ${p.voice ? abPlayer(p.voice, "abr") : ""}
       ${p.pin ? `<p class="muted center">📌 Neue Erkenntnis an der Ermittlungswand: <b>${esc(p.pin.title)}</b></p>` : ""}
       <div style="margin-top:12px"><button class="btn big" id="cont">Weiter ermitteln →</button></div>`;
-    $("#cont").onclick = () => { stopAll(); S.reveal = null; if (st.id === "anklage" && !S.deadline) S.deadline = Date.now(); save(); render(); };
+    $("#cont").onclick = () => { stopAll(); S.reveal = null; if (isF1() && st.id === "anklage" && !S.deadline) S.deadline = Date.now(); save(); render(); };
     if (p.voice) wireAb("abr", st.id);
+    audioWire(p, "aur", st.id);
     setTimeout(sfx.stamp, 350);
     typeIn(app.querySelector(".reveal"));
   }
@@ -1265,24 +1493,14 @@
     const self = C.stages.filter((s) => S.solvedBy[s.id] !== "tipp").length;
     const dur = (S.end || Date.now()) - S.start;
     const rank = hints === 0 && S.wrong <= 3 ? "Legende des KK 11 🏅"
-      : hints <= 4 && self === C.stages.length ? "Erste Kriminalhauptkommissare 🕵️"
-      : self >= 4 ? "Spürnasen mit Ausdauer 🔎"
+      : hints <= Math.round(C.stages.length * 4 / 9) && self === C.stages.length ? "Erste Kriminalhauptkommissare 🕵️"
+      : self >= (isF1() ? 4 : Math.ceil(C.stages.length * 0.55)) ? "Spürnasen mit Ausdauer 🔎"
       : "Hartnäckige Ermittler, Fall trotzdem gelöst 👏";
     return { hints, dur, rank, self };
   }
 
-  function renderFinal() {
-    const fin = C.stages[C.stages.length - 1];
-    const p = S.solved[fin.id];
-    const g = p.gift;
-    const st = stats();
-    app.innerHTML = `
-      <div class="solved"><div class="big-stamp">FALL GELÖST</div></div>
-      <div class="reveal" style="margin-top:22px">
-        <h1>${esc(p.title)}</h1>
-        ${fill(p.html)}
-      </div>
-      <div class="ticket">
+  function giftHtml(p, g) {
+    return `<div class="ticket">
         <div class="main">
           <div class="ad">Euer nächster Einsatz</div>
           <div class="show">${g.show}</div>
@@ -1299,15 +1517,34 @@
         <div class="rt-head">🎟️ Asservat: eure Eintrittskarten</div>
         <img src="${g.ticketImg}" alt="Eure Tickets: Block C, Reihe 2, Plätze 15 und 16" id="tix">
         <p class="muted">${esc(g.ticketNote)}</p>
+      </div>`;
+  }
+
+  function renderFinal() {
+    const fin = C.stages[C.stages.length - 1];
+    const p = S.solved[fin.id];
+    const g = p.gift;
+    const st = stats();
+    app.innerHTML = `
+      <div class="solved"><div class="big-stamp">FALL GELÖST</div></div>
+      <div class="reveal" style="margin-top:22px">
+        <h1>${esc(p.title)}</h1>
+        ${fill(p.html)}
       </div>
+      ${g ? giftHtml(p, g) : `${audioHtml(p, "auf")}
+      ${p.next ? `<div class="reveal"><div class="next">${fill(p.next)}</div></div>` : ""}
+      ${X.finale ? X.finale(p, { ...st, wrong: S.wrong, time: fmtTime(st.dur) }, ctx) || "" : ""}`}
       <div class="stats">
         <div class="stat"><b>${fmtTime(st.dur)}</b><span>Ermittlungszeit</span></div>
         <div class="stat"><b>${st.hints}</b><span>Tipps genutzt</span></div>
         <div class="stat"><b>${S.wrong}</b><span>Fehlversuche</span></div>
       </div>
       <p class="rank">Rang: ${st.rank}</p>
-      <button class="ghost big" id="cert" type="button">📜 Ermittler-Urkunde anzeigen</button>`;
-    $("#tix").onclick = () => {
+      <button class="ghost big" id="cert" type="button">📜 Ermittler-Urkunde anzeigen</button>
+      <button class="btn big new-case" id="newc" type="button">🗄️ Neue Akte öffnen</button>`;
+    $("#newc").onclick = toHub;
+    if (!g) { audioWire(p, "auf", fin.id); if (X.wireFinale) X.wireFinale(p, ctx); }
+    if (g) $("#tix").onclick = () => {
       const o = document.createElement("div");
       o.className = "zoom-wrap";
       o.innerHTML = `<button class="ghost zoom-x" type="button">Schließen ✕</button><div class="zoom-scroll"><img src="${g.ticketImg}" alt="Tickets groß"></div>`;
@@ -1337,7 +1574,7 @@
       <h2>Urkunde</h2>
       <p>Hiermit wird bestätigt, dass</p>
       <div class="cert-name">${esc(S.names)}</div>
-      <p>den seit 27 Jahren ungeklärten Mordfall<br><b>Akte 0214/99 – „Tod im Weinkeller“</b><br>am ${today()} nach ${fmtTime(st.dur)} Ermittlungsarbeit aufgeklärt haben.</p>
+      <p>${(M.certLine || `die <b>Akte ${esc(M.nr)} – „${esc(M.title)}“</b><br>am {DATUM} nach {DAUER} Ermittlungsarbeit aufgeklärt haben.`).replaceAll("{DATUM}", today()).replaceAll("{DAUER}", fmtTime(st.dur)).replaceAll("{JAHRE}", M.years || "")}</p>
       <p class="cert-rank">${st.rank}</p>
       <div class="cert-sign"><span>Kriminalhauptkommissare</span><span class="sig">${C.khk || ""}</span></div>
       <div class="cert-btns"><button class="btn" id="cp" type="button">Drucken</button><button class="ghost" id="cc" type="button">Schließen</button></div>
@@ -1349,7 +1586,7 @@
   }
 
   setInterval(() => {
-    $("#clock").textContent = S.start ? (S.end ? "Ermittlungsdauer " : "Ermittlung läuft seit ") + fmtTime((S.end || Date.now()) - S.start) : "";
+    $("#clock").textContent = C && S.start ? (S.end ? "Ermittlungsdauer " : "Ermittlung läuft seit ") + fmtTime((S.end || Date.now()) - S.start) : "";
   }, 1000);
 
   // ---------- Einstellungen: Design, Ton, Neustart ----------
@@ -1372,10 +1609,18 @@
     const disarm = () => { confirmBox.hidden = true; resetBtn.hidden = false; };
     const focusables = () => [...sheet.querySelectorAll("button:not([hidden]):not([disabled])")].filter((b) => b.offsetParent !== null && b.tabIndex !== -1);
     let hideT = null;
+    const files = () => {
+      const list = begun();
+      $("#cfg-cases").innerHTML = list.length ? caseBtns(list) : `<p class="cfg-sub">Auf diesem Gerät ist noch keine Akte geöffnet.</p>`;
+      $("#cfg-cases").querySelectorAll("[data-case]").forEach((b) => { b.onclick = () => { close(); switchTo(b.dataset.case); }; });
+      $("#cfg-new").hidden = !C;
+      $("#cfg-reset-sec").hidden = !C;
+    };
+    $("#cfg-new").onclick = () => { close(false); toHub(); };
     const isOpen = () => !panel.hidden && panel.classList.contains("in");
     const open = () => {
       if (isOpen()) return;
-      clearTimeout(hideT); disarm(); applyTheme(); syncSoundBtn();
+      clearTimeout(hideT); disarm(); files(); applyTheme(); syncSoundBtn();
       panel.hidden = false; btn.setAttribute("aria-expanded", "true");
       requestAnimationFrame(() => { panel.classList.add("in"); (sheet.querySelector('[data-theme-opt][aria-checked="true"]') || $("#cfg-x")).focus({ preventScroll: true }); });
       sfx.key();
@@ -1411,22 +1656,30 @@
     // Ton
     $("#cfg-snd").onclick = () => setSound(!soundOn());
     // Neustart, zweistufig
-    resetBtn.onclick = () => { resetBtn.hidden = true; confirmBox.hidden = false; $("#cfg-cancel").focus(); sfx.wrong(); };
+    resetBtn.onclick = () => { resetBtn.hidden = true; confirmBox.hidden = false; $("#cfg-cancel").focus(); confirmBox.scrollIntoView({ block: "end" }); sfx.wrong(); };
     $("#cfg-cancel").onclick = () => { disarm(); resetBtn.focus(); };
     $("#cfg-yes").onclick = async () => {
       const y = $("#cfg-yes"); y.disabled = true; $("#cfg-cancel").disabled = true; y.textContent = "Akte wird geschlossen …";
       RESETTING = true; stopAll();
-      try { localStorage.removeItem(KEY); sessionStorage.clear(); } catch { /* egal */ }
+      try { wipe(M.id); sessionStorage.clear(); } catch { /* egal */ }
       // Neueste Dateien am Browser-Cache vorbei holen, dann frisch laden
-      const files = [location.pathname, "index.html", "style.css", "app.js", "data.js"];
-      await Promise.race([Promise.all(files.map((u) => fetch(u, { cache: "reload" }).catch(() => null))), sleep(4000)]);
+      const urls = [location.pathname, "index.html", ...[...document.querySelectorAll("script[src],link[rel=stylesheet]")].map((el) => el.src || el.href).filter((u) => u.startsWith(location.origin))];
+      await Promise.race([Promise.all(urls.map((u) => fetch(u, { cache: "reload" }).catch(() => null))), sleep(4000)]);
       location.replace(location.pathname + "?v=" + Date.now());
     };
   }
+
+  // Schnittstelle für ext.js. S und C zeigen immer auf den aktiven Fall.
+  const ctx = {
+    get S() { return S; }, get C() { return C; },
+    save, sfx, tone, noise, ac, esc, dec, sha, norm, sleep, pick, shuffle, app, $, toolCard, full, exclusive, STOPS, soundOn,
+  };
 
   applyTheme();
   wireSettings();
   syncSoundBtn();
   $("#snd").onclick = () => setSound(!soundOn());
-  boot().then(() => render(false));
+  // Letzten Fall wieder aufnehmen, sonst Zentrale
+  const wake = async () => { if (aktiv && !Z.open && !(await resume(aktiv.id))) Z.open = true; };
+  Promise.all([boot(), wake()]).then(() => render(false));
 })();

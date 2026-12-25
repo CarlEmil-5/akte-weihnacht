@@ -21,7 +21,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Special+Elite&family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="ext.css?v=7">
 </head>
 <body>
 <div class="scan"></div>
@@ -33,7 +34,7 @@
     <div class="org">Polizeipräsidium Bielefeld</div>
     <div class="dept">KK 11 · Ungelöste Fälle</div>
   </div>
-  <div class="file-no">Akte<br><b>0214/99</b></div>
+  <div class="file-no">Akte<br><b data-nr>–</b></div>
   <button id="snd" class="snd" type="button" aria-label="Ton aus">🔊</button>
   <button id="cfg" class="snd cfg-btn" type="button" aria-label="Einstellungen" aria-haspopup="dialog" aria-expanded="false" aria-controls="cfg-panel"><span aria-hidden="true">⚙️</span></button>
 </header>
@@ -42,7 +43,7 @@
   <div class="cfg-sheet" role="dialog" aria-modal="true" aria-labelledby="cfg-title">
     <div class="cfg-grip" aria-hidden="true"></div>
     <div class="cfg-head">
-      <div><div class="cfg-kick">Akte 0214/99</div><b id="cfg-title">Einstellungen</b></div>
+      <div><div class="cfg-kick">Akte <span data-nr>–</span></div><b id="cfg-title">Einstellungen</b></div>
       <button type="button" class="cfg-x" id="cfg-x" aria-label="Einstellungen schließen">✕</button>
     </div>
 
@@ -61,14 +62,20 @@
     </section>
 
     <section class="cfg-sec">
-      <div class="cfg-lbl">Fall neu starten</div>
-      <p class="cfg-sub">Löscht euren kompletten Ermittlungsstand auf diesem Gerät: Namen, gelöste Umschläge, Tipps und Notizen. Danach startet die neueste Version des Portals ganz von vorn.</p>
+      <div class="cfg-lbl">Akte wechseln</div>
+      <div class="case-list" id="cfg-cases"></div>
+      <button type="button" class="ghost cfg-new" id="cfg-new">🗄️ Neue Akte öffnen</button>
+    </section>
+
+    <section class="cfg-sec" id="cfg-reset-sec">
+      <div class="cfg-lbl">Akte <span data-nr>–</span> neu starten</div>
+      <p class="cfg-sub">Löscht euren Ermittlungsstand in dieser Akte: gelöste Umschläge, Tipps und Notizen. Andere Akten auf diesem Gerät bleiben erhalten. Danach startet die neueste Version des Portals.</p>
       <button type="button" class="cfg-danger" id="cfg-reset">↺ Fall komplett neu starten</button>
       <div class="cfg-confirm" id="cfg-confirm" hidden>
-        <p><b>Wirklich alles löschen?</b><br>Das lässt sich nicht rückgängig machen.</p>
+        <p><b>Akte <span data-nr>–</span> wirklich löschen?</b><br>Das lässt sich nicht rückgängig machen.</p>
         <div class="cfg-btns">
           <button type="button" class="ghost" id="cfg-cancel">Abbrechen</button>
-          <button type="button" class="cfg-danger solid" id="cfg-yes">Ja, alles löschen</button>
+          <button type="button" class="cfg-danger solid" id="cfg-yes">Ja, Akte löschen</button>
         </div>
       </div>
     </section>
@@ -94,7 +101,9 @@
   <span id="clock"></span>
 </footer>
 
-<script src="data.js"></script>
-<script src="app.js"></script>
+<script src="data.js?v=7"></script>
+<script src="data2.js?v=7"></script>
+<script src="ext.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
