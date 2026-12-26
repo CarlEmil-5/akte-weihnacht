@@ -252,7 +252,14 @@
   }
 
   // ---------- Rendering ----------
+  // Aktenmappe: alle Unterlagen der bereits erreichten Schritte
+  function syncFolder() {
+    if (!X.folder) return;
+    const cur = C && !S.reveal ? C.stages[current()] : null;
+    X.folder(!C || !S.names || !cur || !gameDone(cur) ? [] : C.stages.filter((s) => (s.docs || []).length && (S.solved[s.id] || s === cur)).map((s) => ({ label: s.label, docs: s.docs, now: s === cur })), ctx);
+  }
   function render(scroll = true) {
+    syncFolder();
     renderProgress();
     renderWall();
     renderArchive();
@@ -331,7 +338,7 @@
     $("#archive").hidden = done.length === 0;
     $("#archive-list").innerHTML = done.map((s) => {
       const p = S.solved[s.id];
-      return `<details><summary>Umschlag ${s.envelope} · ${esc(p.title)}</summary><div class="body">${fill(p.html)}</div></details>`;
+      return `<details><summary>${M.papierlos ? "" : `Umschlag ${s.envelope} · `}${esc(p.title)}</summary><div class="body">${fill(p.html)}</div></details>`;
     }).join("");
   }
 
@@ -368,8 +375,8 @@
           </div>
         </form>
         <ul class="rules">
-          <li>📨 Öffnet jeden Umschlag erst, wenn das Portal es euch sagt.</li>
-          <li>✏️ Legt einen Stift bereit.</li>
+          <li>📂 Unterlagen werden Schritt für Schritt freigegeben. Öffnet sie erst, wenn das Portal es euch sagt.</li>
+          <li>✏️ Legt Papier und Stift für eure Notizen bereit.</li>
           <li>🔍 Kommt ihr nicht weiter, gibt es zu jedem Rätsel mehrere Tipps, Schritt für Schritt.</li>
           <li>💾 Euer Fortschritt wird auf diesem Gerät gespeichert.</li>
         </ul>
@@ -406,9 +413,9 @@
       <div class="card" id="card">
         <div class="kicker"><span class="chip env">Zentrale</span><span class="chip">Archiv KK 11</span></div>
         <h1>Akte öffnen</h1>
-        <p class="q">Jede Akte ist mit einem eigenen Kennwort gesichert. Es ist der Zugangscode, der in euren Unterlagen versteckt ist. Wie lautet es?</p>
+        <p class="q">Jede Akte ist mit einem eigenen Kennwort gesichert. Gebt euer Schlüsselwort ein, dann öffnet sich der passende Fall.</p>
         <form id="f" class="field" autocomplete="off">
-          <input type="text" id="a" placeholder="Kennwort" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Kennwort der Akte">
+          <input type="text" id="a" placeholder="Schlüsselwort" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Kennwort der Akte">
           <button class="btn" id="go">Öffnen</button></form>
         <div class="feedback" id="fb" role="status"></div>
         <div class="hints" id="hints"></div>
@@ -426,7 +433,7 @@
     if (files.length === 1) Z.file = files[0].nr;
     const f = files.find((x) => x.nr === Z.file), box = $("#hints");
     box.innerHTML = `${files.length > 1 ? `<div class="hint-head">Hilfe aus dem Präsidium</div>
-      <p class="file-q" id="fq">Zu welcher Akte braucht ihr Hilfe? Das Aktenzeichen steht auf eurem Einsatzbefehl.</p>
+      <p class="file-q" id="fq">Zu welcher Akte braucht ihr Hilfe? </p>
       <div class="files" role="group" aria-labelledby="fq">${files.map((x) => `<button type="button" class="file-b" data-nr="${esc(x.nr)}" aria-pressed="${x === f}">Akte ${esc(x.nr)}</button>`).join("")}</div>` : ""}<div id="fh" class="hints-in"></div>`;
     box.querySelectorAll(".file-b").forEach((b) => { b.onclick = () => { Z.file = b.dataset.nr; saveZ(); sfx.key(); renderOpenHints(); $(`.file-b[aria-pressed="true"]`, box)?.focus({ preventScroll: true }); }; });
     if (f && f.hints.length) hintUI($("#fh"), f.hints, () => Z.hints[f.nr] || 0, (n) => { Z.hints[f.nr] = n; saveZ(); }, () => openCode(dec(f.solve), true),
@@ -718,7 +725,7 @@
     const g = gameOf(st), i = C.stages.indexOf(st);
     app.innerHTML = `
       <div class="card game" id="card">
-        <div class="kicker"><span class="chip env">Freigabe für Umschlag ${st.envelope}</span><span class="chip">Schritt ${i + 1} von ${C.stages.length}</span></div>
+        <div class="kicker"><span class="chip env">${M.papierlos ? "Freigabe" : `Freigabe für Umschlag ${st.envelope}`}</span><span class="chip">Schritt ${i + 1} von ${C.stages.length}</span></div>
         <h1>${g.icon || ""} ${g.title}</h1>
         <p class="q">${g.sub || ""}</p>
         <div id="game"></div>
@@ -737,7 +744,7 @@
     g.init($("#game"), win, (t) => { const fb = $("#gfb"); fb.className = "feedback hint"; fb.textContent = t; });
     const sk = $("#skip"); let armed = false;
     sk.onclick = () => {
-      if (!armed) { armed = true; sk.classList.add("armed"); sk.textContent = "Sicher? Zählt in der Statistik als Tipp. Nochmal tippen"; return; }
+      if (!armed) { armed = true; sk.classList.add("armed"); sk.textContent = "Sicher? Steht am Ende in der Statistik. Nochmal tippen"; return; }
       S.games = S.games || {}; S.games[st.id] = "skip"; save(); render();
     };
   }
@@ -918,16 +925,19 @@
     app.innerHTML = `
       ${i === 0 ? idCard() : ""}
       <div class="card" id="card">
-        <div class="kicker"><span class="chip env">Umschlag ${st.envelope}</span><span class="chip">Schritt ${i + 1} von ${C.stages.length}</span></div>
+        <div class="kicker"><span class="chip env">${M.papierlos ? "Ermittlung" : `Umschlag ${st.envelope}`}</span><span class="chip">Schritt ${i + 1} von ${C.stages.length}</span></div>
         <h1>${esc(st.label)}</h1>
         ${st.open ? `<p class="open-env">✉️ <b>${esc(st.open)}</b></p>` : ""}
         <p class="q">${esc(st.question)}</p>
+        ${X.brief ? X.brief(st) : ""}
         ${input}
         <div class="feedback" id="fb" role="status"></div>
         <div class="hints" id="hints"></div>
       </div>
+      ${X.notiz ? X.notiz(st) : ""}
       <div id="tools"></div>`;
     renderHints(st);
+    syncFolder();
     renderTools(st);
     if (isF1() && (st.id === "kammer" || st.id === "taeter") && S.deadline) {
       $("#card").insertAdjacentHTML("afterbegin", `<div class="deadline">⏳ Frist des Haftrichters <b id="dl">23:12:00</b></div>`);
@@ -1489,14 +1499,14 @@
   }
 
   function stats() {
-    const hints = Object.values(S.hints).reduce((a, b) => a + b, 0) + Object.values(S.games || {}).filter((v) => v === "skip").length;
+    const hints = Object.values(S.hints).reduce((a, b) => a + b, 0), skips = Object.values(S.games || {}).filter((v) => v === "skip").length, used = hints + skips;
     const self = C.stages.filter((s) => S.solvedBy[s.id] !== "tipp").length;
     const dur = (S.end || Date.now()) - S.start;
-    const rank = hints === 0 && S.wrong <= 3 ? "Legende des KK 11 🏅"
-      : hints <= Math.round(C.stages.length * 4 / 9) && self === C.stages.length ? "Erste Kriminalhauptkommissare 🕵️"
+    const rank = used === 0 && S.wrong <= 3 ? "Legende des KK 11 🏅"
+      : used <= Math.round(C.stages.length * 4 / 9) && self === C.stages.length ? "Erste Kriminalhauptkommissare 🕵️"
       : self >= (isF1() ? 4 : Math.ceil(C.stages.length * 0.55)) ? "Spürnasen mit Ausdauer 🔎"
       : "Hartnäckige Ermittler, Fall trotzdem gelöst 👏";
-    return { hints, dur, rank, self };
+    return { hints, skips, dur, rank, self };
   }
 
   function giftHtml(p, g) {
@@ -1537,6 +1547,7 @@
       <div class="stats">
         <div class="stat"><b>${fmtTime(st.dur)}</b><span>Ermittlungszeit</span></div>
         <div class="stat"><b>${st.hints}</b><span>Tipps genutzt</span></div>
+        ${st.skips ? `<div class="stat"><b>${st.skips}</b><span>${st.skips === 1 ? "Spiel" : "Spiele"} übersprungen</span></div>` : ""}
         <div class="stat"><b>${S.wrong}</b><span>Fehlversuche</span></div>
       </div>
       <p class="rank">Rang: ${st.rank}</p>
@@ -1577,11 +1588,11 @@
       <p>${(M.certLine || `die <b>Akte ${esc(M.nr)} – „${esc(M.title)}“</b><br>am {DATUM} nach {DAUER} Ermittlungsarbeit aufgeklärt haben.`).replaceAll("{DATUM}", today()).replaceAll("{DAUER}", fmtTime(st.dur)).replaceAll("{JAHRE}", M.years || "")}</p>
       <p class="cert-rank">${st.rank}</p>
       <div class="cert-sign"><span>Kriminalhauptkommissare</span><span class="sig">${C.khk || ""}</span></div>
-      <div class="cert-btns"><button class="btn" id="cp" type="button">Drucken</button><button class="ghost" id="cc" type="button">Schließen</button></div>
+      <div class="cert-btns">${M.papierlos ? "" : `<button class="btn" id="cp" type="button">Drucken</button>`}<button class="ghost" id="cc" type="button">Schließen</button></div>
     </div>`;
     document.body.appendChild(o);
     o.querySelector("#cc").onclick = () => o.remove();
-    o.querySelector("#cp").onclick = () => window.print();
+    const cp = o.querySelector("#cp"); if (cp) cp.onclick = () => window.print();
     o.onclick = (e) => { if (e.target === o) o.remove(); };
   }
 

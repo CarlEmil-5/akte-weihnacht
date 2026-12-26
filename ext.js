@@ -97,7 +97,7 @@
     };
     const zoom = (nz, cx = 0, cy = 0) => { nz = clamp(nz, 1, 6); x = cx - (cx - x) * nz / z; y = cy - (cy - y) * nz / z; z = nz; put(); };
     const fit = () => { const s = pic.querySelector("svg"), vb = s && s.viewBox.baseVal, r = vb && vb.width ? vb.width / vb.height : 640 / 440; W = Math.min(view.clientWidth, view.clientHeight * r); H = W / r; put(); };
-    const show = (n) => { k = (n + list.length) % list.length; const p = list[k]; pic.innerHTML = svgIn(p.svg); ttl.textContent = `Foto ${p.n}${p.letter ? ` · Buchstabe ${p.letter}` : ""}`; z = 1; x = y = 0; fit(); };
+    const show = (n) => { k = (n + list.length) % list.length; const p = list[k]; pic.innerHTML = svgIn(p.svg); ttl.textContent = p.title || `Foto ${p.n}${p.letter ? ` · Buchstabe ${p.letter}` : ""}`; z = 1; x = y = 0; fit(); };
     const close = () => { removeEventListener("resize", fit); document.removeEventListener("keydown", key, true); ov.remove(); if (back && back.isConnected) back.focus({ preventScroll: true }); };
     const key = (e) => {
       const K = e.key, st = 60;
@@ -201,6 +201,116 @@
       draw();
     },
   };
+
+  // ---------- Fotos ordnen ----------
+  partsOf.photos = (a) => [...a];
+  types.photos = {
+    html(st) {
+      return `<div class="x2-pho" data-x2="${E(st.id)}">
+        <p class="x2-how"><b>So geht’s:</b> Tippt ein Foto an und dann den Platz, an den es soll. Die beiden tauschen. Mit der Lupe seht ihr es groß und könnt blättern.</p>
+        <p class="x2-say" role="status"></p>
+        <ol class="x2-phog"></ol>${goBtn(st, "Reihenfolge prüfen")}</div>`;
+    },
+    wire(st, ctx, submit) {
+      const ph = st.ui.photos, n = ph.length, root = rootOf(st, ctx), q = (x) => root.querySelector(x);
+      const ord = mem(ctx, "t:" + st.id, () => range(n), (v) => Array.isArray(v) && v.length === n && new Set(v).size === n && v.every((k) => ph[k]));
+      const uri = ph.map((p) => svgUri(p.svg)); let sel = null;
+      const list = q(".x2-phog"), say = q(".x2-say"), word = () => ord.map((k) => ph[k].letter).join("");
+      list.innerHTML = ord.map((_, i) => `<li><button type="button" class="p" data-i="${i}"><img alt="" decoding="async"><i>${i + 1}</i></button><button type="button" class="z" data-z="${i}">🔍 Groß</button></li>`).join("");
+      const draw = () => {
+        list.querySelectorAll("li").forEach((li, i) => {
+          const p = ph[ord[i]], b = li.querySelector(".p"), im = li.querySelector("img");
+          if (im.src !== uri[ord[i]]) im.src = uri[ord[i]];
+          b.setAttribute("aria-pressed", sel === i); b.setAttribute("aria-label", `Platz ${i + 1}: Foto mit Buchstabe ${p.letter}`);
+          li.querySelector(".z").setAttribute("aria-label", `Foto ${p.letter} auf Platz ${i + 1} vergrößern`);
+          li.classList.toggle("can", sel != null && sel !== i);
+        });
+        line(say, sel == null ? "1 ist das früheste Foto, 10 das späteste." : `Foto ${ph[ord[sel]].letter} von Platz ${sel + 1}: Wohin?`, sel == null ? "" : "act");
+      };
+      list.onclick = (e) => {
+        const z = e.target.closest("[data-z]"), b = e.target.closest("[data-i]");
+        if (z) return lightbox(ord.map((k, i) => ({ title: `Platz ${i + 1} · Buchstabe ${ph[k].letter}`, svg: ph[k].svg })), +z.dataset.z, ctx);
+        if (!b) return; const i = +b.dataset.i; ctx.sfx.key();
+        if (sel == null) sel = i; else { if (sel !== i) { [ord[sel], ord[i]] = [ord[i], ord[sel]]; ctx.save(); } sel = null; }
+        draw();
+      };
+      q(".x2-go").onclick = () => submit(word());
+      draw();
+    },
+  };
+
+  // ---------- Unterlagen: Kacheln im Schritt, Aktenmappe, Notizhilfe ----------
+  const docTile = (d, neu) => `<button type="button" class="x2-file${neu ? " neu" : ""}" data-doc="${E(d.id)}"><span class="ic" aria-hidden="true">${d.icon}</span><span><b>${E(d.title)}</b><small>${E(d.sub || "")}</small></span>${neu ? "<em>neu</em>" : ""}</button>`;
+  function brief(st) {  // über dem Eingabefeld: neue Unterlagen
+    const ds = st.docs || []; if (!ds.length) return "";
+    return `<section class="x2-new"><h2>📂 ${ds.length === 1 ? "Neue Unterlage" : "Neue Unterlagen"} <small>antippen zum Lesen</small></h2><div class="x2-files">${ds.map((d) => docTile(d, true)).join("")}</div></section>
+      ${ds.filter((d) => d.inline).map((d) => `<div class="x2-blatt inline ${E(d.cls)}">${d.inline}</div>`).join("")}`;
+  }
+  const notiz = (st) => ((st.notiz || []).length ? `<aside class="x2-notiz"><h2>✍️ Für euer Ermittlerheft</h2><ul>${st.notiz.map((x) => `<li>${E(x)}</li>`).join("")}</ul></aside>` : "");
+
+  let MAP = null; // offene Aktenmappe
+  const wide = matchMedia("(min-width:1180px)");
+  const allDocs = (g) => g.flatMap((x) => x.docs);
+  function folder(groups, ctx) {  // nach jedem Zeichnen: groups = [{ label, docs, now }] der freigegebenen Schritte
+    let fab = document.querySelector(".x2-fab"); const n = allDocs(groups).length;
+    if (!n) { if (fab) fab.remove(); if (MAP) MAP.close(); return; }
+    if (!fab) { fab = document.createElement("button"); fab.type = "button"; fab.className = "x2-fab"; document.body.appendChild(fab); }
+    document.body.classList.add("x2-hasfab");
+    fab.innerHTML = `<span aria-hidden="true">📂</span> Aktenmappe <b>${n}</b>`; fab.setAttribute("aria-label", `Aktenmappe öffnen, ${n} Unterlagen`);
+    fab.onclick = () => { ctx.sfx.key(); openMap(ctx).list(); };
+    ctx.app.querySelectorAll("[data-doc]").forEach((b) => b.onclick = () => { ctx.sfx.key(); openMap(ctx).show(b.dataset.doc); });
+    folder.groups = groups;
+    if (MAP) MAP.refresh();
+  }
+  function openMap(ctx) {
+    if (MAP) return MAP;
+    const back = document.activeElement, el = document.createElement("aside"), pos = {}; let cur = null, pushed = false;
+    el.className = "x2-map"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Aktenmappe");
+    el.innerHTML = `<div class="x2-mt"><button type="button" class="li" aria-label="Zur Übersicht">☰<span> Alle</span></button><b tabindex="-1"></b><button type="button" class="fs" data-f="-1" aria-label="Schrift kleiner">A−</button><button type="button" class="fs" data-f="1" aria-label="Schrift größer">A+</button><button type="button" class="x" aria-label="Aktenmappe schließen">✕</button></div>
+      <div class="view"></div><div class="x2-mn"><button type="button" data-n="-1">‹ Vorige</button><button type="button" data-n="1">Nächste ›</button></div>`;
+    document.body.appendChild(el);
+    const q = (x) => el.querySelector(x), view = q(".view"), docs = () => allDocs(folder.groups || []);
+    const mode = () => { document.body.classList.toggle("x2-split", wide.matches); document.body.classList.toggle("x2-modal", !wide.matches); el.setAttribute("aria-modal", !wide.matches); };
+    const size = (d) => { const s = mem(ctx, "w:docfs", () => 0, (v) => typeof v === "number"); const v = clamp(s + d, -2, 5); if (d) { ctx.S.x2["w:docfs"] = v; ctx.save(); } view.style.setProperty("--dfs", 17 + v * 1.5 + "px"); };
+    const keep = () => { pos[cur || ""] = view.scrollTop; };
+    const list = () => {
+      keep(); cur = null; el.classList.remove("one"); q(".x2-mt b").textContent = "Aktenmappe";
+      view.innerHTML = [...folder.groups].reverse().filter((g) => g.docs.length).map((g) => `<section><h3>${E(g.label)}${g.now ? " · jetzt" : ""}</h3><div class="x2-files">${g.docs.map((d) => docTile(d, g.now)).join("")}</div></section>`).join("");
+      view.scrollTop = pos[""] || 0;
+      view.querySelectorAll("[data-doc]").forEach((b) => b.onclick = () => { ctx.sfx.key(); show(b.dataset.doc); });
+    };
+    const show = (id) => {
+      const l = docs(), k = l.findIndex((d) => d.id === id); if (k < 0) return list();
+      keep(); const d = l[k]; cur = id; el.classList.add("one"); q(".x2-mt b").textContent = d.title;
+      if (d.photos) {
+        const ph = [...photosOf(ctx, d.photos)].sort((a, b) => a.n - b.n);
+        view.innerHTML = `<div class="x2-gal">${ph.map((p, i) => `<button type="button" data-k="${i}" aria-label="Foto ${p.n} groß ansehen"><img alt="" src="${svgUri(p.svg)}"><span>Foto ${p.n}${p.letter ? ` · ${E(p.letter)}` : ""}</span></button>`).join("")}</div>`;
+        view.querySelectorAll("[data-k]").forEach((b) => b.onclick = () => lightbox(ph, +b.dataset.k, ctx));
+      } else {
+        view.innerHTML = `<article class="x2-blatt ${E(d.cls)}">${svgIn(d.html)}</article>`;
+        const art = view.querySelector("[data-art]");
+        if (art) { const t = ctx.C.stages.flatMap((s) => s.tools || []).find((x) => x.type === "lamp"); if (t) { art.innerHTML = `<button type="button" class="d-zoom">${svgIn(t.data.base)}<span>🔍 Antippen zum Vergrößern</span></button>`; art.firstChild.onclick = () => lightbox([{ title: d.title, svg: t.data.base }], 0, ctx); } }
+        view.querySelectorAll("[data-zoom]").forEach((b) => b.onclick = () => lightbox([{ title: b.dataset.zoom, svg: b.querySelector("svg").outerHTML }], 0, ctx));
+        const vn = view.querySelectorAll(".vn"); view.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => vn[+b.dataset.go].scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" }));
+      }
+      view.scrollTop = pos[id] || 0;
+      el.querySelectorAll("[data-n]").forEach((b) => { const o = l[k + +b.dataset.n]; b.disabled = !o; b.onclick = () => { ctx.sfx.key(); show(o.id); }; });
+    };
+    const kill = () => { removeEventListener("popstate", pop); document.removeEventListener("keydown", key); wide.removeEventListener("change", mode); el.remove(); document.body.classList.remove("x2-split", "x2-modal"); MAP = null; if (back && back.isConnected) back.focus({ preventScroll: true }); };
+    const pop = () => { pushed = false; const lb = document.querySelector(".x2-lb-x"); if (lb) lb.click(); kill(); };
+    const close = () => { if (pushed) { pushed = false; history.back(); } kill(); };
+    const key = (e) => {
+      if (document.querySelector(".x2-lb")) return;
+      if (e.key === "Escape") close();
+      else if (e.key === "Tab" && !wide.matches) { const f = [...el.querySelectorAll("button:not(:disabled)")].filter((b) => b.offsetParent), i = f.indexOf(document.activeElement); if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); } }
+    };
+    q(".x").onclick = () => { ctx.sfx.key(); close(); }; q(".li").onclick = () => { ctx.sfx.key(); list(); };
+    el.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => size(+b.dataset.f));
+    addEventListener("popstate", pop); document.addEventListener("keydown", key); wide.addEventListener("change", mode);
+    if (!wide.matches) { history.pushState({ x2map: 1 }, ""); pushed = true; }
+    mode(); size(0); q(".x2-mt b").focus({ preventScroll: true });
+    return (MAP = { list, show, close, refresh: () => { if (!wide.matches) return close(); if (cur) { if (!docs().some((d) => d.id === cur)) list(); else show(cur); } else list(); } });
+  }
 
   // ---------- Sätze streichen ----------
   types.strike = {
@@ -901,7 +1011,7 @@
     if (!p || !p.letter) return "";
     const L = p.letter, open = !!(ctx.S.x2 && ctx.S.x2.letter);
     return `<section class="x2-letter${open ? " crack rise open now" : ""}" id="x2letter">
-      <button type="button" class="x2-env" aria-expanded="${open}" aria-controls="x2sheet"><span class="bk"></span><span class="lt"></span><span class="fr"></span><span class="fl"></span><span class="wax" aria-hidden="true"></span><span class="x2-env-t">Umschlag öffnen</span></button>
+      <button type="button" class="x2-env" aria-expanded="${open}" aria-controls="x2sheet"><span class="bk"></span><span class="lt"></span><span class="fr"></span><span class="fl"></span><span class="wax" aria-hidden="true"></span><span class="x2-env-t">Brief öffnen</span></button>
       <div class="x2-fold" id="x2sheet"${open ? "" : " inert"}><div class="in"><article class="x2-lpaper"><h2 tabindex="-1">${E(L.title || "")}</h2><div class="x2-hand">${L.html || ""}</div></article>
       ${L.audio ? `<div class="x2-speech"><h3>Die Rede anhören</h3>${player(L.audio, "x2speech", ctx)}</div>` : ""}
       ${p.closing ? `<div class="x2-closing">${p.closing}</div>` : ""}</div></div></section>`;
@@ -926,5 +1036,5 @@
     };
   }
 
-  window.EXT = { types, partsOf, games, tools, player, wirePlayer, finale, wireFinale, svgIn, svgUri, _test: { mix, target, score, raw, advise, climb, lab, fuseMake, fuseWin, rot } };
+  window.EXT = { types, partsOf, games, tools, brief, notiz, folder, player, wirePlayer, finale, wireFinale, svgIn, svgUri, _test: { mix, target, score, raw, advise, climb, lab, fuseMake, fuseWin, rot } };
 })();

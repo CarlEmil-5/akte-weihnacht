@@ -98,7 +98,7 @@ button:disabled{opacity:.5;cursor:wait}
 .ticket .who{color:#ffd3d6;margin-bottom:14px}
 .ticket .row{display:flex;gap:8px;align-items:baseline;margin:4px 0;color:#fff}
 .ticket .row i{font-style:normal;width:22px}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px;margin:18px 0}
 .stat{background:var(--field);border:1px solid var(--line);border-radius:10px;padding:12px;text-align:center}
 .stat b{display:block;font:700 22px var(--mono);color:var(--amber)}
 .stat span{font-size:12px;color:var(--mute)}
