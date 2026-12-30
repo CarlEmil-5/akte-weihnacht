@@ -9,7 +9,7 @@
   const norm = (s) => String(s).toUpperCase().replace(/Ä/g, "AE").replace(/Ö/g, "OE").replace(/Ü/g, "UE").replace(/ß|ẞ/g, "SS").replace(/[^A-Z0-9]/g, "");
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fett = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  const weich = (s) => s.replace(/(schafts|ungs)(?=[a-z])/g, "$1\u00AD"); // Trennstellen für schmale Bildschirme
+  const weich = (s) => s.replace(/(schafts|ungs|Einzel|schlepp)(?=[a-z])/g, "$1\u00AD"); // Trennstellen für schmale Bildschirme
   const klemm = (v, a, b) => Math.min(b, Math.max(a, v));
   const wart = (ms) => new Promise((r) => setTimeout(r, ms));
   const misch = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -57,11 +57,12 @@
   let D = null, K = null; // Klartext und Schlüssel, nur im Speicher
   setInterval(() => { if (D && !document.hidden && S.start && !S.ende) { S.sek += 5; sichern(); } }, 5000);
 
+  const ableiten = async (a) => crypto.subtle.deriveKey({ name: "PBKDF2", salt: ub64(BOX.salt), iterations: BOX.iter, hash: "SHA-256" }, await crypto.subtle.importKey("raw", te.encode(a), "PBKDF2", false, ["deriveKey"]), { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   async function entsperre(code) {
-    const a = norm(code).replace(/^(DAS|DER|DIE|IM|INS|ZUM)(?=.{6})/, ""); if (!a) return false;
+    let a = norm(code).replace(/^(DAS|DER|DIE|IM|INS|IN|ZUM|ZUR)(?=.{6})/, "").replace(/^(DER|DIE)(?=.{6})/, ""); if (!a) return false;
     try {
-      const b = await crypto.subtle.importKey("raw", te.encode(a), "PBKDF2", false, ["deriveKey"]);
-      const k = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: ub64(BOX.salt), iterations: BOX.iter, hash: "SHA-256" }, b, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      let k = await ableiten(a);
+      for (const n of BOX.neben || []) try { a = td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(n.iv) }, k, ub64(n.ct))); k = await ableiten(a); break; } catch { /* anderer Name */ }
       D = JSON.parse(td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(BOX.iv) }, k, ub64(BOX.ct)))); K = k;
       S.code = a; return true;
     } catch { return false; }
@@ -387,7 +388,7 @@
       const send = (e) => { e.preventDefault(); const w = hole(); if (!w) { meld.textContent = "Wählt oder schreibt zuerst eine Antwort."; return; } if (pruefe(o, w)) return loese(); st.vers++; sichern(); klang.falsch(); meld.textContent = "Das passt noch nicht. Fehlversuche kosten nichts, und unten warten Tipps."; fragebox.classList.remove("wackel"); void fragebox.offsetWidth; fragebox.classList.add("wackel"); };
       let feld;
       if (o.eingabe === "wahl") { feld = h("div", { class: "wahl", role: "radiogroup", "aria-label": o.frage }, o.wahl.map((w) => h("label", {}, h("input", { type: "radio", name: "antwort", value: w }), h("span", {}, w)))); hole = () => (feld.querySelector("input:checked") || {}).value; }
-      else { const i = h("input", { id: "antwort", type: "text", inputmode: "numeric", autocomplete: "off", placeholder: o.eingabe === "uhrzeit" ? "z. B. 19:30" : "Nummer" }); feld = i; hole = () => i.value.trim(); if (o.eingabe === "uhrzeit") i.setAttribute("inputmode", "text"); }
+      else { const i = h("input", { id: "antwort", type: "text", inputmode: "numeric", autocomplete: "off", placeholder: o.eingabe === "uhrzeit" ? "z. B. 14:00" : "Nummer" }); feld = i; hole = () => i.value.trim(); if (o.eingabe === "uhrzeit") i.setAttribute("inputmode", "text"); }
       const f = h("form", { onsubmit: send }, h(o.eingabe === "wahl" ? "p" : "label", { class: "frage", for: o.eingabe === "wahl" ? null : "antwort" }, o.frage), feld, h("button", { class: "k", type: "submit" }, "Antwort prüfen"), meld);
       fragebox.append(f); if (hin) setTimeout(() => fragebox.scrollIntoView({ block: "center", behavior: RUHIG.matches ? "auto" : "smooth" }), 500);
     };
@@ -662,7 +663,7 @@
     const male = () => {
       [["l", 1], ["r", 2]].forEach(([k, s]) => { const a = auf(s); $(`.${k} .last`, svg).innerHTML = a.map((i, j) => { const r = Math.floor(j / 4), c = j % 4, m = Math.min(4, a.length - r * 4); return `<g transform="translate(${(c - (m - 1) / 2) * 27} ${93 - r * 19})"><ellipse rx="14" ry="10.500" fill="#33373b" stroke="#15171a"/><text y="5" text-anchor="middle">${i + 1}</text></g>`; }).join(""); });
       [...steine.children].forEach((b, i) => { b.dataset.wo = seite[i]; b.classList.toggle("glueh", gluehen && i === leicht); b.setAttribute("aria-label", `Stein ${i + 1}, ${["auf dem Tuch", "linke Schale", "rechte Schale"][seite[i]]}`); });
-      $(".restw", box).textContent = `Noch ${3 - runde} ${runde === 2 ? "Wägung" : "Wägungen"}`; wieg.disabled = runde >= 3 || !!modus || !auf(1).length || !auf(2).length; leer.disabled = !!modus; nenn.textContent = modus ? T.doch : T.benennen; nenn.disabled = !!modus && runde >= 3; box.classList.toggle("benennen", !!modus); if (modus) lage.textContent = T.waehlt;
+      $(".restw", box).textContent = `Noch ${3 - runde} ${runde === 2 ? "Wägung" : "Wägungen"}`; wieg.disabled = runde >= 3 || !!modus || !auf(1).length || !auf(2).length; leer.disabled = !!modus; nenn.textContent = modus ? T.doch : T.benennen; nenn.disabled = !!modus && runde >= 3; nenn.hidden = nenn.disabled; box.classList.toggle("benennen", !!modus); if (modus) lage.textContent = T.waehlt;
       liste.replaceChildren(...protokoll.map((p) => h("li", {}, p)));
     };
     const neu = () => { leicht = Math.floor(Math.random() * N); seite = Array(N).fill(0); runde = 0; protokoll = []; modus = 0; stell(0); male(); };

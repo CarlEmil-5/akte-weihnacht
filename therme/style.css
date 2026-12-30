@@ -233,3 +233,5 @@ textarea{width:100%;border:1px solid #d9cfb4;border-radius:4px;padding:.55rem .8
 .dunkel .k.geist{text-shadow:none}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 @media print{body *{visibility:hidden}.urkunde,.urkunde *{visibility:visible}.urkunde{position:absolute;left:0;top:0;margin:14mm;width:auto;box-shadow:0 0 0 2px var(--messing)}}
+
+.gitter button span{min-width:0;overflow-wrap:anywhere}button[hidden]{display:none!important}
