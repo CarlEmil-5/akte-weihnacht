@@ -45,12 +45,36 @@
   const SIEGEL = (t = "") => `<svg viewBox="0 0 120 120" aria-hidden="true" class="siegel"><circle cx="60" cy="60" r="56"/><circle cx="60" cy="60" r="41"/><path d="M34 72q8.700-9 17.300 0t17.300 0 17.300 0M34 82q8.700-9 17.300 0t17.300 0 17.300 0M49 60q-7-7 0-14t0-14M61 60q-7-7 0-14t0-14M73 60q-7-7 0-14t0-14"/><path id="sgb${t}" d="M60 60m-46 0a46 46 0 1192 0a46 46 0 11-92 0" class="ohne"/><text><textPath href="#sgb${t}" startOffset="2">MORDKOMMISSION QUELLE · AZ. 3012/10 ·</textPath></text></svg>`;
 
   // ---------- Spielstand ----------
-  const frisch = () => ({ v: 1, code: "", start: 0, ende: 0, sek: 0, gruss: false, orte: {}, akten: {}, schritte: {}, notiz: "", ton: true, atmo: false, finale: 0 });
-  const lies = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.v === 1 ? s : null; } catch { return null; } };
+  // Jeder Name hat seinen eigenen Stand: localStorage "KEY/name". Wer gerade spielt, merkt sich nur dieser Tab.
+  const frisch = () => ({ v: 1, name: "", zuletzt: 0, code: "", start: 0, ende: 0, sek: 0, gruss: false, orte: {}, akten: {}, schritte: {}, notiz: "", ton: true, atmo: false, finale: 0 });
+  const sauber = (n) => String(n).normalize("NFC").replace(/\s+/g, " ").trim().slice(0, 24).trim(), fach = (n) => KEY + "/" + sauber(n).toLowerCase();
+  const liesFach = (k) => {
+    try {
+      const s = JSON.parse(localStorage.getItem(k)); if (!s || s.v !== 1) return null;
+      for (const t of ["orte", "akten", "schritte"]) { if (!s[t] || typeof s[t] !== "object") s[t] = {}; for (const i in s[t]) if (!s[t][i] || typeof s[t][i] !== "object") delete s[t][i]; }
+      return s;
+    } catch { return null; }
+  };
+  const lies = (n) => liesFach(fach(n));
+  let speicher = false; try { localStorage.setItem(KEY + ":probe", "1"); localStorage.removeItem(KEY + ":probe"); speicher = true; } catch { /* kein Speicher */ }
+  const spieler = () => { try { return Object.keys(localStorage).filter((k) => k.startsWith(KEY + "/")).map(liesFach).filter((s) => s && s.name).sort((a, b) => b.zuletzt - a.zuletzt); } catch { return []; } };
+  const merke = (n) => { try { n ? sessionStorage.setItem(KEY, n) : sessionStorage.removeItem(KEY); } catch { /* privat */ } };
+  const werSpielt = () => { try { return sessionStorage.getItem(KEY) || ""; } catch { return ""; } };
+  try { const alt = JSON.parse(localStorage.getItem(KEY)); if (alt && alt.v === 1) { if (alt.code) localStorage.setItem(fach("Bisheriger Stand"), JSON.stringify({ ...alt, name: "Bisheriger Stand", zuletzt: Date.now() })); localStorage.removeItem(KEY); } } catch { /* privat */ }
   const q = new URLSearchParams(location.search);
-  if (q.has("reset")) { try { localStorage.removeItem(KEY); } catch { /* privat */ } history.replaceState(null, "", location.pathname); }
-  let S = Object.assign(frisch(), lies()), stumm = false;
-  const sichern = () => { if (stumm) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* privater Modus: läuft ohne Speichern weiter */ } };
+  if (q.has("reset")) { try { Object.keys(localStorage).filter((k) => k === KEY || k.startsWith(KEY + "/")).forEach((k) => localStorage.removeItem(k)); } catch { /* privat */ } merke(""); history.replaceState(null, "", location.pathname); }
+  let S = Object.assign(frisch(), werSpielt() && lies(werSpielt())), stumm = false;
+  // Derselbe Name in zwei Fenstern: Der neuere Stand gewinnt, das ältere Fenster hört auf zu speichern.
+  let fremd = "";
+  const besetzt = () => {
+    const weg = !lies(S.name), art = weg ? "weg" : "an"; if ((stumm && !fremd) || fremd === art) return; stumm = true; fremd = art; if (weg) merke("");
+    document.querySelectorAll("dialog").forEach((d) => d.remove());
+    const d = h("dialog", { class: "menue", "aria-label": "Anderes Fenster" }, h("header", {}, h("h2", {}, "In einem anderen Fenster geöffnet")), h("div", { class: "dinhalt" }, h("p", {}, weg ? `Der Stand von „${S.name}“ wurde in einem anderen Fenster neu gestartet.` : `„${S.name}“ spielt gerade in einem anderen Fenster weiter. Dort liegt der neueste Stand.`), knopf(weg ? "Zur Anmeldung" : "Hier weiterspielen", () => location.reload(), "k")));
+    d.addEventListener("cancel", (e) => e.preventDefault()); document.body.append(d); d.showModal();
+  };
+  addEventListener("storage", (e) => { if (S.name && (!stumm || fremd) && (e.key === null || e.key === fach(S.name)) && e.newValue !== JSON.stringify(S)) besetzt(); });
+  addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+  const sichern = () => { if (stumm || !S.name) return; if (speicher && S.zuletzt) { const da = lies(S.name); if (!da || da.zuletzt > S.zuletzt) { besetzt(); return; } } S.zuletzt = Date.now(); try { localStorage.setItem(fach(S.name), JSON.stringify(S)); } catch { /* privater Modus: läuft ohne Speichern weiter */ } };
   const ortS = (id) => (S.orte[id] ||= { tipps: 0, vers: 0 });
   const akteS = (id) => (S.akten[id] ||= { wahl: [], zu: false, tz: 0, satz: null, beleg: 0, tl: 0, fertig: false });
   const schrittS = (id) => (S.schritte[id] ||= { tipps: 0 });
@@ -64,7 +88,7 @@
       let k = await ableiten(a);
       for (const n of BOX.neben || []) try { a = td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(n.iv) }, k, ub64(n.ct))); k = await ableiten(a); break; } catch { /* anderer Name */ }
       D = JSON.parse(td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: ub64(BOX.iv) }, k, ub64(BOX.ct)))); K = k;
-      S.code = a; return true;
+      return a;
     } catch { return false; }
   }
 
@@ -216,14 +240,23 @@
     ${baum(120, 640, 1.35)}${baum(30, 690, 1.7)}${baum(236, 590, 0.8)}${baum(1080, 640, 1.4)}${baum(1176, 700, 1.75)}${baum(1000, 588, 0.7)}
     </svg>`;
 
+  const fertigN = (o) => Object.values(o || {}).filter((x) => x.fertig).length;
+  const standText = (s) => (s.ende ? "Fall gelöst" : `${fertigN(s.orte)} von 8 Orten, ${fertigN(s.akten)} von 8 Akten`) + (s.zuletzt ? ", zuletzt " + new Date(s.zuletzt).toLocaleString("de-DE", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) + " Uhr" : "");
+  const abmelden = () => { sichern(); stumm = true; merke(""); location.replace(location.pathname); };
+
   function eingang() {
     document.body.className = "dunkel"; let n = 0;
     const feld = h("input", { id: "kennwort", type: "text", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", "aria-describedby": "kwmeldung" });
     const meld = h("p", { id: "kwmeldung", class: "meldung", role: "alert" }), tipps = h("ol", { class: "tippliste" });
+    const wer = h("input", { id: "name", type: "text", autocomplete: "off", autocapitalize: "words", spellcheck: "false", maxlength: "24", class: "wer", "aria-describedby": "kwmeldung" });
+    const da = spieler(), hinein = async () => { merke(S.name); sichern(); klang.tuer(); document.body.classList.add("oeffnet"); await wart(RUHIG.matches ? 0 : 700); stoppSchnee(); starte(); };
+    const weiter = async (alt) => { const s = lies(alt.name) || alt; if (!(await entsperre(s.code))) return false; S = Object.assign(frisch(), s); await hinein(); return true; };
     const los = async (e) => {
-      e && e.preventDefault(); if (!norm(feld.value)) { meld.textContent = "Tippt zuerst euer Kennwort ein."; feld.focus(); return; }
+      e && e.preventDefault(); const name = sauber(wer.value); if (!name) { meld.textContent = "Tippt zuerst euren Namen ein."; wer.focus(); return; }
+      const alt = lies(name); if (alt && alt.code && !auf.disabled) { auf.disabled = true; if (await weiter(alt)) return; auf.disabled = false; }
+      if (!norm(feld.value)) { meld.textContent = "Jetzt fehlt noch das Kennwort."; feld.focus(); return; }
       auf.disabled = true; auf.textContent = "Akte wird geöffnet …"; meld.textContent = "";
-      if (await entsperre(feld.value)) { if (!S.start) S.start = Date.now(); sichern(); klang.tuer(); document.body.classList.add("oeffnet"); await wart(RUHIG.matches ? 0 : 700); stoppSchnee(); starte(); return; }
+      const code = await entsperre(feld.value); if (code) { S = Object.assign(frisch(), { name, code, start: Date.now() }); await hinein(); return; }
       auf.disabled = false; auf.textContent = "Akte öffnen"; meld.textContent = "Dieses Kennwort passt nicht. Nehmt den Namen, der auf dem Lageplan zuerst steht, ohne den Zusatz in Klammern. Groß- und Kleinschreibung ist egal."; klang.falsch(); feld.select();
     };
     const auf = h("button", { class: "k messing", type: "submit" }, "Akte öffnen");
@@ -234,7 +267,8 @@
     const cv = h("canvas", { class: "flocken", "aria-hidden": "true" });
     app.replaceChildren(h("main", { class: "eingang", id: "inhalt" }, aus(NACHT), cv,
       h("div", { class: "tafel" }, h("p", { class: "az" }, "Akte 3012/10"), h("h1", {}, "Die letzte Runde"), h("p", { class: "ortz" }, "Therme Wersequell, Ahlen in Westfalen"),
-        h("form", { onsubmit: los }, h("label", { for: "kennwort" }, "Euer Kennwort"), h("div", { class: "reihe" }, feld, auf), meld), h("div", { class: "tippb" }, tippK, tipps))));
+        da.length ? h("section", { class: "bekannt" }, h("h2", {}, "Weiterspielen als"), h("ul", {}, da.map((s) => h("li", {}, h("button", { type: "button", onclick: async (e) => { const b = e.currentTarget; b.disabled = true; if (!(await weiter(s))) { b.disabled = false; meld.textContent = "Dieser Stand passt nicht mehr zur Akte. Meldet euch mit Namen und Kennwort neu an."; } } }, h("b", {}, s.name), h("small", {}, standText(s)), icon("weiter")))))) : null,
+        h("form", { onsubmit: los }, h("h2", {}, da.length ? "Neu anmelden" : "Anmelden"), h("label", { for: "name" }, "Dein Name"), wer, h("label", { for: "kennwort" }, "Kennwort"), h("div", { class: "reihe" }, feld, auf), meld), h("div", { class: "tippb" }, tippK, tipps))));
     const stoppSchnee = schnee(cv);
   }
 
@@ -294,10 +328,10 @@
     const b = h("button", { type: "button", role: "switch", class: "schalter", "aria-checked": String(an), onclick: () => { an = !an; b.setAttribute("aria-checked", String(an)); setz(an); sichern(); } }, h("span", {}, h("b", {}, text), h("small", {}, unter)), h("i", {})); return b;
   }
   function menue() {
-    const frage = h("div", { class: "neufrage", hidden: true }, h("p", {}, "Wirklich von vorn beginnen? Alle Zuordnungen, Erkenntnisse und Notizen dieses Falls werden gelöscht. Andere Fälle bleiben unberührt."),
-      h("div", { class: "reihe" }, knopf("Ja, alles löschen", () => { stumm = true; try { localStorage.removeItem(KEY); } catch { /* privat */ } location.replace(location.pathname); }, "k rot"), knopf("Nein, weiterermitteln", () => { frage.hidden = true; neu.hidden = false; neu.focus(); }, "k geist")));
+    const frage = h("div", { class: "neufrage", hidden: true }, h("p", {}, `Wirklich von vorn beginnen? Alle Zuordnungen, Erkenntnisse und Notizen von „${S.name}“ werden gelöscht. Die Stände anderer Namen bleiben erhalten.`),
+      h("div", { class: "reihe" }, knopf("Ja, alles löschen", () => { stumm = true; try { localStorage.removeItem(fach(S.name)); } catch { /* privat */ } merke(""); location.replace(location.pathname); }, "k rot"), knopf("Nein, weiterermitteln", () => { frage.hidden = true; neu.hidden = false; neu.focus(); }, "k geist")));
     const neu = knopf("Fall neu starten", () => { neu.hidden = true; frage.hidden = false; $("button", frage).focus(); }, "k geist");
-    dialog("Menü", "menue", schalter("Klänge", "Kleine Geräusche beim Bedienen", S.ton, (v) => { S.ton = v; if (v) klang.tropfen(); }), schalter("Wasserrauschen", "Leise Atmosphäre im Hintergrund", S.atmo, (v) => { S.atmo = v; atmo(); }), h("hr"), neu, frage);
+    dialog("Menü", "menue", h("div", { class: "werda" }, h("p", {}, "Angemeldet als ", h("b", {}, S.name), h("small", {}, speicher ? "Euer Stand ist gespeichert." : "Achtung: Dieser Browser speichert nichts. Lasst dieses Fenster offen, sonst geht euer Stand verloren.")), speicher && knopf("Pause oder Name wechseln", abmelden, "k")), h("hr"), schalter("Klänge", "Kleine Geräusche beim Bedienen", S.ton, (v) => { S.ton = v; if (v) klang.tropfen(); }), schalter("Wasserrauschen", "Leise Atmosphäre im Hintergrund", S.atmo, (v) => { S.atmo = v; atmo(); }), h("hr"), neu, frage);
   }
   function notizbuch() {
     const ok = ORTIDS().filter(ortFertig), ak = D.personen.filter((p) => akteFertig(p.id)), sch = SCHRITTIDS.filter(schrittFertig);
@@ -784,7 +818,7 @@
 
   // ================= START =================
   function starte() { document.title = "Akte " + D.meta.nr + " · " + D.meta.title; zeige(); }
-  (async () => { if (!BOX) { app.textContent = "Die Akte konnte nicht geladen werden. Bitte ladet die Seite neu."; return; } if (!(window.crypto && crypto.subtle)) { app.textContent = "Bitte öffnet die Seite über die https-Adresse."; return; } if (S.code && (await entsperre(S.code))) starte(); else eingang(); })();
+  (async () => { if (!BOX) { app.textContent = "Die Akte konnte nicht geladen werden. Bitte ladet die Seite neu."; return; } if (!(window.crypto && crypto.subtle)) { app.textContent = "Dieser Browser kann die Akte nicht öffnen. Bitte nehmt eine aktuelle Version von Chrome."; return; } if (S.name && S.code && (await entsperre(S.code))) starte(); else { S = frisch(); eingang(); } })();
   addEventListener("pointerdown", () => { if (S.atmo && !atmoKn) atmo(); }, { once: true });
   addEventListener("pagehide", sichern);
 })();

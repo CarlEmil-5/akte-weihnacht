@@ -235,3 +235,8 @@ textarea{width:100%;border:1px solid #d9cfb4;border-radius:4px;padding:.55rem .8
 @media print{body *{visibility:hidden}.urkunde,.urkunde *{visibility:visible}.urkunde{position:absolute;left:0;top:0;margin:14mm;width:auto;box-shadow:0 0 0 2px var(--messing)}}
 
 .gitter button span{min-width:0;overflow-wrap:anywhere}button[hidden]{display:none!important}
+
+.tafel form h2,.bekannt h2{font-size:1.25rem;margin:0 0 .7rem}.tafel .wer{display:block;width:100%;margin-bottom:.9rem;text-transform:none;font-family:inherit}
+.bekannt{margin-top:1.5rem;text-align:left}.bekannt ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}.bekannt button{width:100%;display:grid;grid-template-columns:1fr auto;align-items:center;gap:.1rem .8rem;min-height:60px;padding:.6rem 1rem;text-align:left;border:0;border-radius:8px;background:var(--gold);color:var(--basalt);cursor:pointer}.bekannt b{font-size:1.15rem;overflow-wrap:anywhere}.bekannt small{grid-row:2;font-size:.95rem}.bekannt .ic{grid-row:1/3;grid-column:2}.bekannt button:disabled{opacity:.6}
+.werda p{margin:0 0 .8rem;overflow-wrap:anywhere}.werda small{display:block;font-size:.95rem}
+.neufrage p,.dinhalt p{overflow-wrap:anywhere}
