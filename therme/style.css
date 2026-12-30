@@ -83,23 +83,25 @@ main:focus{outline:0}
 /* Grundriss */
 .planbox{border-radius:10px;overflow:hidden;box-shadow:0 14px 34px #0d2b3040;border:5px solid var(--petrol)}
 .plan{display:block;width:100%}
-.plan text{font:600 21px var(--schmal);text-anchor:middle}
-.plan .boden{fill:#1a464d;transition:fill .5s}.plan .neben .boden{fill:#2b5b61}.plan .neben text{fill:#a9c6c7;font-size:18px}
+.plan text{font:600 27px var(--schmal);text-anchor:middle}
+.plan .boden{fill:#1a464d;transition:fill .5s}.plan .neben .boden{fill:#2b5b61}.plan .neben text{fill:#b9d2d2;font-size:23px}.plan .aussen text,.plan .aust{fill:#0d2b30;font-size:23px;paint-order:stroke;stroke:#dfeaea;stroke-width:5px;stroke-linejoin:round}.plan .aussen .klein{font-size:20px;stroke-width:7px}.plan .neben .tuert{font-size:21px}
 .plan .wand{fill:none;stroke:#081c20;stroke-width:8;stroke-linecap:square}
 .plan .moebel{fill:none;stroke:#7fa6a9;stroke-width:2;opacity:.75}
 .raum{cursor:pointer;outline:0}.raum .rn{fill:#f3f8f7;paint-order:stroke;stroke:#0d2b30;stroke-width:4px;stroke-linejoin:round}
-.raum .marke circle{fill:var(--gold);stroke:#0d2b30;stroke-width:3}.raum .marke text{fill:#2a1a08;font-size:24px}
+.raum .marke circle{fill:var(--gold);stroke:#0d2b30;stroke-width:3}.raum .marke text{fill:#2a1a08;font-size:28px}
 .raum .marke path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round}
 .raum:hover .boden:not(.wasser),.raum:focus-visible .boden:not(.wasser){fill:#27636b}.raum:focus-visible .marke circle{stroke:#fff;stroke-width:6}.raum:hover .marke circle{fill:#ffd08a}
 .raum.an .boden{fill:#ffe3a6}.raum.an:hover .boden{fill:#ffedc4}.raum.an .moebel{stroke:#8a6430}.raum.an .rn{fill:#3a2610;stroke:#ffe3a6}.raum.an .marke circle{fill:var(--tief)}
-.plan .stein{fill:#5c6d70;stroke:#33464a;stroke-width:4}.plan .wasser,.raum:hover .wasser{fill:#2c8287}.raum.an .wasser{fill:#7fe0d6}.raum.an .stein{fill:#caa566}.raum.an[data-ort=grotte] .rn{stroke:#d7f7f2}
+.plan .stein{fill:#d3dcda;stroke:#33464a;stroke-width:2.5}.wellen{fill:none;stroke:#c9f3ee;stroke-width:3;opacity:.6}.plan .wasser,.raum:hover .wasser{fill:#2c8287}.raum.an .wasser{fill:#7fe0d6}.raum.an .stein{fill:#f0d194}.raum.an[data-ort=grotte] .rn{stroke:#d7f7f2}
 .dunst{fill:#fff;opacity:.3;filter:blur(7px);animation:wolke 7s ease-in-out infinite alternate}@keyframes wolke{to{transform:translate(10px,-14px);opacity:.12}}
-.nord path{fill:#0d2b30}.nord text{fill:#0d2b30;font-size:18px}
+.nord circle{fill:#eef5f5;stroke:#0d2b30;stroke-width:2}.nord path{fill:#0d2b30}.nord text{fill:#0d2b30;font-size:18px}
 .ortliste{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,255px),1fr));gap:0 1.5rem;margin-top:1.4rem}
 .ortliste a{display:flex;align-items:center;gap:.8rem;padding:.7rem .3rem;color:inherit;text-decoration:none;border-bottom:1px solid var(--linie);min-height:64px}.ortliste a:hover{background:#fff9}
 .nr{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--gold);color:#2a1a08;font-weight:700}.an .nr,.fertig>.nr{background:var(--tief);color:#fff}
 .ot{flex:1;line-height:1.25}.ot b,.ot small{display:block}.ot small{color:var(--grau)}.ortliste em{font-style:normal;font-size:.9rem;color:var(--grau)}.ortliste .an em{color:var(--tief);font-weight:600}
-@media(max-width:760px){.planbox{margin-inline:-8px;border-width:3px}.plan .neben text{display:none}.raum .rn{font-size:28px;transform:translateY(8px)}.raum .marke circle{r:30px}.raum .marke text{font-size:36px;transform:translateY(5px)}.raum .marke path{transform:scale(1.4)}.raum[data-ort=flur] .marke circle{r:27px}}
+.planreihe .ortliste{margin-top:1.4rem}
+@media(min-width:980px){.planreihe{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:28px;align-items:start}.planreihe .ortliste{grid-template-columns:1fr;margin:0}}
+@media(max-width:760px){.planbox{margin-inline:-10px;border-width:3px}.plan .moebel{opacity:.4}.plan .raum .rn{font-size:34px;stroke-width:6px;transform:translateY(12px)}.plan .raum[data-ort=flur] .rn{transform:translate(8px,2px)}.raum .marke>g{transform:scale(1.35)}.raum[data-ort=flur] .marke>g{transform:scale(1.2)}.plan .neben text{font-size:30px}.plan .neben .tuert{font-size:28px}.plan .neben .n-9{writing-mode:vertical-rl;transform:translateY(-8px)}.plan .aussen text,.plan .aust{font-size:30px}.plan .aussen .klein{font-size:28px}}
 
 /* Ort */
 .zurueck{display:inline-flex;align-items:center;gap:.3rem;min-height:44px;font-weight:600;text-decoration:none}
@@ -175,10 +177,11 @@ progress{appearance:none;height:12px;border:0;border-radius:6px;overflow:hidden;
 .flakons{display:grid;grid-template-columns:repeat(3,1fr);gap:.6rem}@media(min-width:640px){.flakons{grid-template-columns:repeat(6,1fr)}}.flakons button{display:grid;justify-items:center;gap:.25rem;padding:.6rem .1rem;border:0;border-radius:6px;background:#fff8;box-shadow:inset 0 0 0 1.500px var(--linie);font:600 1rem var(--schmal)}.flakons svg{height:58px}.flakons .fuell{opacity:.3;transition:opacity .2s}.flakons [aria-pressed=true]{background:#fff;box-shadow:inset 0 0 0 3px var(--wasser)}.flakons [aria-pressed=true] .fuell{opacity:1}
 
 /* Akten */
+.opferz{display:flex;gap:1.2rem;align-items:center;background:var(--petrol);color:var(--dampf);border-radius:8px;padding:16px 18px;margin-bottom:2rem}.opferz .portraet{width:96px;flex:none}.opferz p{margin:0}.opferz .ortmarke{color:var(--gold)}
 .leute{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:26px 20px;padding-top:14px}
 .karte{position:relative;display:grid;grid-template-columns:92px 1fr;gap:.2rem .9rem;height:100%;padding:14px;background:#ead9b8;color:var(--basalt);text-decoration:none;border-radius:0 6px 6px 6px;box-shadow:0 5px 14px #0d2b3030;transition:transform .15s}.karte:hover{transform:translateY(-3px)}
 .lasche{position:absolute;left:0;bottom:100%;background:#ead9b8;padding:.05rem .9rem 0;border-radius:6px 10px 0 0;font:700 .95rem/1.5 var(--mono)}
-.portraet{width:92px;border:4px solid #fff;box-shadow:0 2px 5px #0004;display:block}.kt{line-height:1.25;align-self:center}.kt b{display:block;font:600 1.2rem/1.150 var(--titel)}.kt small{display:block;margin-top:.25rem}.karte em{grid-column:1/-1;font-style:normal;font-weight:600;padding-top:.5rem;border-top:1px solid #c4a77288;margin-top:.5rem;color:#6d4a1c;align-self:end}.karte.s2,.karte.s2 .lasche{background:#d3e4de}.karte.s2 em{color:var(--tief);border-color:#9dbdb3}
+.portraet{width:92px;display:block;border-radius:50%;filter:drop-shadow(0 2px 4px #0003)}.kt{line-height:1.25;align-self:center}.kt b{display:block;font:600 1.2rem/1.150 var(--titel)}.kt small{display:block;margin-top:.25rem}.karte em{grid-column:1/-1;font-style:normal;font-weight:600;padding-top:.5rem;border-top:1px solid #c4a77288;margin-top:.5rem;color:#6d4a1c;align-self:end}.karte.s2,.karte.s2 .lasche{background:#d3e4de}.karte.s2 em{color:var(--tief);border-color:#9dbdb3}
 .aktenkopf{display:flex;gap:1.200rem;align-items:center;margin:.4rem 0 1rem}.aktenkopf .portraet{width:clamp(96px,26vw,140px);flex:none}.aktenkopf p{margin:.4rem 0 0}
 @media(max-width:560px){.aktenkopf{display:grid;grid-template-columns:96px 1fr}.aktenkopf>div{display:contents}.aktenkopf h1{align-self:center;font-size:1.700rem;grid-column:2;grid-row:1}.aktenkopf .ortmarke{grid-column:1/-1;margin:0}.aktenkopf p:last-child{grid-column:1/-1;margin:0}}
 .daten{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem 1.2rem;margin:0 0 1.600rem;padding:.9rem 0;border-block:1px solid var(--linie)}.daten dt{font-size:.92rem;color:var(--grau)}.daten dd{margin:0;font-weight:600;line-height:1.3}
@@ -206,7 +209,7 @@ progress{appearance:none;height:12px;border:0;border-radius:6px;overflow:hidden;
 /* Schlüsse */
 .zeitstrahl{margin:2.2rem 0 1rem}.spur{position:relative;height:64px;margin:0 20px 3.200rem;background:linear-gradient(#174148,#0d2b30);border-radius:5px;touch-action:pan-y}.spur i{position:absolute;bottom:0;height:16px;border-left:2px solid #7fa6a9}.spur i.voll{height:30px;background:none;border-width:0 0 0 3px;border-color:#fff;border-radius:0;width:auto;margin:0}.spur i span{position:absolute;top:36px;left:0;translate:-50%;font:700 1.150rem var(--mono);color:var(--petrol)}.fenster{position:absolute;top:0;bottom:0;background:#e0a86088}.griff{position:absolute;top:-12px;width:44px;height:88px;margin-left:-22px;border:0;background:none;padding:0;touch-action:none;cursor:ew-resize;z-index:2}.griff:before{content:"";position:absolute;left:19px;top:0;bottom:0;width:6px;border-radius:3px;background:var(--gold);box-shadow:0 0 0 2px #0d2b30}.griff:after{content:"";position:absolute;left:9px;width:26px;height:26px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px #0d2b30}.g0:after{top:-10px}.g1:after{bottom:-10px}
 .steller{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:1rem;margin-bottom:1.200rem}.steller fieldset{border:1px solid var(--linie);border-radius:6px;background:#fff9;margin:0;padding:.4rem .8rem 1rem;min-width:0}.steller legend{font-weight:600;padding:0 .4rem}.steller fieldset div{display:flex;align-items:center;justify-content:space-between;gap:.3rem}.steller .k{padding:0;width:50px}.steller output{font:700 1.6rem var(--mono)}
-.alibis li{display:grid;gap:.4rem 1rem;align-items:center;padding:.8rem 0;border-bottom:1px solid var(--linie)}.alibis label{display:flex;gap:.8rem;align-items:center;font-weight:600}.alibis .portraet{width:54px;border-width:2px}.alibis select{width:100%}@media(min-width:620px){.alibis li{grid-template-columns:1fr 1fr}}.alibis>.k{margin-top:1.200rem}
+.alibis li{display:grid;gap:.4rem 1rem;align-items:center;padding:.8rem 0;border-bottom:1px solid var(--linie)}.alibis label{display:flex;gap:.8rem;align-items:center;font-weight:600}.alibis .portraet{width:58px}.alibis select{width:100%}@media(min-width:620px){.alibis li{grid-template-columns:1fr 1fr}}.alibis>.k{margin-top:1.200rem}
 .alibiliste li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.1rem 1rem;padding:.6rem .2rem;border-bottom:1px solid var(--linie)}.alibiliste .ohne{background:#fdeae5;color:var(--rot);padding-inline:.7rem;font-weight:700}
 .anklage fieldset{border:0;margin:0 0 1.800rem;padding:0;min-width:0}.anklage legend{display:flex;gap:.7rem;font:600 1.25rem/1.3 var(--titel);margin-bottom:.7rem;padding:0}.anklage legend span{color:var(--rot)}
 
